@@ -2,6 +2,8 @@ import { Link } from "react-router";
 import { ArrowRight } from "lucide-react";
 import type { Node, NodeStatus } from "../../api/types";
 import { nodePrimaryLabel, nodeSecondaryLabel } from "../../lib/nodeIdentity";
+import { activeNodes } from "../../lib/nodeArchive";
+import { countByStatus } from "../nodes/useNodeTable";
 
 /**
  * The fleet, as one strip.
@@ -29,7 +31,7 @@ const STATUS_STYLE: Record<NodeStatus, { dot: string; text: string; label: strin
 const UNTAGGED = "untagged";
 
 export function FleetSummary({
-  nodes,
+  nodes: allNodes,
   selectedID,
   onSelect,
 }: {
@@ -37,6 +39,8 @@ export function FleetSummary({
   selectedID: string | undefined;
   onSelect: (id: string) => void;
 }) {
+  // Archived nodes are retired: not counted, not offered as a chip.
+  const nodes = activeNodes(allNodes);
   const counts = countByStatus(nodes);
   const environments = countByEnvironment(nodes);
 
@@ -113,12 +117,6 @@ export function FleetSummary({
       </div>
     </section>
   );
-}
-
-function countByStatus(nodes: Node[]): Record<NodeStatus, number> {
-  const out: Record<NodeStatus, number> = { up: 0, stale: 0, down: 0 };
-  for (const n of nodes) out[n.status]++;
-  return out;
 }
 
 function countByEnvironment(nodes: Node[]): [string, number][] {

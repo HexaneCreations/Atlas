@@ -100,7 +100,13 @@ var notable = map[eventbus.Topic]Severity{
 
 	"system.host.rebooted": SeverityWarning,
 	"system.host.renamed":  SeverityInfo,
+
+	TopicArchivedNodeReconnected: SeverityInfo,
 }
+
+// TopicArchivedNodeReconnected is recorded when an archived node's agent
+// reports again and the control plane unarchives it.
+const TopicArchivedNodeReconnected eventbus.Topic = "fleet.node.unarchived"
 
 // Classify reports the severity of a topic and whether it is notable at all.
 //
@@ -136,6 +142,8 @@ var titles = map[eventbus.Topic]string{
 
 	"system.host.rebooted": "Host rebooted",
 	"system.host.renamed":  "Hostname changed",
+
+	TopicArchivedNodeReconnected: "Archived node reconnected",
 }
 
 // DefaultCapacity is how many entries are kept. Sized for a feed someone
@@ -246,6 +254,10 @@ func (r *Recorder) drain(sub *eventbus.Subscription, done <-chan struct{}) {
 		}
 	}
 }
+
+// Observe records an event that did not travel the bus — one the control
+// plane derived itself and stored durably — under the same notable filter.
+func (r *Recorder) Observe(e eventbus.Event) { r.record(e) }
 
 // record appends one event if its topic is notable.
 func (r *Recorder) record(e eventbus.Event) {

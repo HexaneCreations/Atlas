@@ -287,3 +287,50 @@ describe("process findings", () => {
     expect(found?.evidence[0]).toContain("42");
   });
 });
+
+describe("archived nodes", () => {
+  const WEEK = 7 * 24 * 60 * 60;
+  const archived = "2026-11-01T00:00:00Z";
+
+  it("never reports an archived node as not reporting or gone quiet", () => {
+    const { findings } = computeFindings(
+      inputs({
+        nodes: [
+          node({ node_id: "gone", status: "down", seconds_since_seen: 2 * WEEK, archived_at: archived }),
+          node({ node_id: "quiet", status: "stale", archived_at: archived }),
+          node({ node_id: "live" }),
+        ],
+      }),
+    );
+    expect(findings.map((f) => f.id)).toEqual([]);
+  });
+
+  it("still reports an active node that is down", () => {
+    const { findings } = computeFindings(
+      inputs({
+        nodes: [
+          node({ node_id: "gone", hostname: "gone", status: "down", archived_at: archived }),
+          node({ node_id: "down", hostname: "down", status: "down", seconds_since_seen: 600 }),
+        ],
+      }),
+    );
+    const down = findings.find((f) => f.id === "nodes-down");
+    expect(down?.title).toBe("1 node not reporting");
+    expect(findings.some((f) => f.id === "nodes-archive-suggested")).toBe(false);
+  });
+
+  it("suggests archiving a node down for more than 7 days, with the action naming it", () => {
+    const { findings } = computeFindings(
+      inputs({
+        nodes: [
+          node({ node_id: "old", status: "down", seconds_since_seen: WEEK + 1 }),
+          node({ node_id: "recent", status: "down", seconds_since_seen: WEEK - 1 }),
+        ],
+      }),
+    );
+    const hint = findings.find((f) => f.id === "nodes-archive-suggested");
+    expect(hint?.severity).toBe("warning");
+    expect(hint?.action).toEqual({ kind: "archive-nodes", nodeIDs: ["old"] });
+    expect(findings.find((f) => f.id === "nodes-down")?.title).toBe("2 nodes not reporting");
+  });
+});

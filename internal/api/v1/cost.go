@@ -98,6 +98,8 @@ type CostFleetResponse struct {
 	Total                   int                    `json:"total"`
 	FleetHourlyTotal        float64                `json:"fleet_hourly_total"`
 	FleetEstimatedSinceBoot float64                `json:"fleet_estimated_since_boot"`
+	// Archived counts archived nodes left out; zero with include_archived=true.
+	Archived int `json:"archived"`
 }
 
 // CostFleet returns every node Atlas has observed, each with its estimated
@@ -111,7 +113,7 @@ func (h *Handler) CostFleet(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	nodes, err := repo.ListNodes(r.Context())
+	nodes, archived, err := fleetNodes(r, repo, "v1.Handler.CostFleet")
 	if err != nil {
 		return err
 	}
@@ -129,7 +131,7 @@ func (h *Handler) CostFleet(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	httpx.JSON(w, r, http.StatusOK, CostFleetResponse{
-		Nodes: out, Total: len(out), FleetHourlyTotal: fleetHourly, FleetEstimatedSinceBoot: fleetSinceBoot,
+		Nodes: out, Total: len(out), Archived: archived, FleetHourlyTotal: fleetHourly, FleetEstimatedSinceBoot: fleetSinceBoot,
 	})
 	return nil
 }

@@ -75,6 +75,23 @@ describe("selectPrimaryNodeID", () => {
     expect(selectPrimaryNodeID(visible, "control-plane-host", null)).toBe("node-a");
   });
 
+  it("never defaults onto an archived node, even the collector's", () => {
+    const visible = [
+      { node_id: "gone", archived_at: "2026-11-01T00:00:00Z" },
+      { node_id: "live", archived_at: null },
+    ];
+    expect(selectPrimaryNodeID(visible, "gone", null)).toBe("live");
+  });
+
+  it("keeps an explicit selection of an archived node", () => {
+    const visible = [{ node_id: "gone", archived_at: "2026-11-01T00:00:00Z" }, { node_id: "live", archived_at: null }];
+    expect(selectPrimaryNodeID(visible, undefined, "gone")).toBe("gone");
+  });
+
+  it("falls back to archived nodes when nothing else is visible", () => {
+    expect(selectPrimaryNodeID([{ node_id: "gone", archived_at: "2026-11-01T00:00:00Z" }], undefined, null)).toBe("gone");
+  });
+
   it("returns undefined rather than a stale pick when no nodes are visible at all", () => {
     expect(selectPrimaryNodeID([], "control-plane-host", null)).toBeUndefined();
   });

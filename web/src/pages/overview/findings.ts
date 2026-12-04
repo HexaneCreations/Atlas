@@ -11,6 +11,7 @@ import type {
   SystemRuntime,
 } from "../../api/types";
 import { nodePrimaryLabel } from "../../lib/nodeIdentity";
+import { ARCHIVE_SUGGEST_AFTER_SECONDS, activeNodes } from "../../lib/nodeArchive";
 
 /**
  * The findings engine: everything Atlas knows that an operator should act on.
@@ -43,6 +44,14 @@ export interface Finding {
   to: string;
   /** Which page owns this signal. */
   source: string;
+  /** An action the finding offers besides navigating to `to`. */
+  action?: FindingAction;
+}
+
+/** Archive the named nodes, after confirmation. */
+export interface FindingAction {
+  kind: "archive-nodes";
+  nodeIDs: string[];
 }
 
 /**
@@ -97,8 +106,11 @@ export function computeFindings(input: Inputs): { findings: Finding[]; coverage:
   };
 
   // ------------------------------------------------------------------ nodes
-  const down = input.nodes.filter((n) => n.status === "down");
-  const stale = input.nodes.filter((n) => n.status === "stale");
+  // Archived nodes are retired servers: never "not reporting", never quiet.
+  const nodes = activeNodes(input.nodes);
+  const down = nodes.filter((n) => n.status === "down");
+  const stale = nodes.filter((n) => n.status === "stale");
+  const longDown = down.filter((n) => n.seconds_since_seen > ARCHIVE_SUGGEST_AFTER_SECONDS);
 
   if (down.length > 0) {
     findings.push({
@@ -110,6 +122,19 @@ export function computeFindings(input: Inputs): { findings: Finding[]; coverage:
       evidence: down.map((n) => nodePrimaryLabel(n)).slice(0, EVIDENCE_CAP),
       to: "/nodes",
       source: "Nodes",
+    });
+  }
+  if (longDown.length > 0) {
+    findings.push({
+      id: "nodes-archive-suggested",
+      severity: "warning",
+      title: `${plural(longDown.length, "node")} silent for over 7 days`,
+      detail:
+        "A server that was deleted keeps showing as not reporting until it is archived. Archiving stops its alerts and removes it from fleet status; its history is kept, and it returns on its own if its agent reports again.",
+      evidence: longDown.map((n) => nodePrimaryLabel(n)).slice(0, EVIDENCE_CAP),
+      to: "/nodes",
+      source: "Nodes",
+      action: { kind: "archive-nodes", nodeIDs: longDown.map((n) => n.node_id) },
     });
   }
   if (stale.length > 0) {

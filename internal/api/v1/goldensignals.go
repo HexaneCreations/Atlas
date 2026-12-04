@@ -65,6 +65,8 @@ func (h *Handler) GoldenSignals(w http.ResponseWriter, r *http.Request) error {
 type GoldenSignalsFleetResponse struct {
 	Nodes []GoldenSignalsResponse `json:"nodes"`
 	Total int                     `json:"total"`
+	// Archived counts archived nodes left out; zero with include_archived=true.
+	Archived int `json:"archived"`
 }
 
 // GoldenSignalsFleet returns every node Atlas has observed, each with its
@@ -78,7 +80,7 @@ func (h *Handler) GoldenSignalsFleet(w http.ResponseWriter, r *http.Request) err
 	if err != nil {
 		return err
 	}
-	nodes, err := repo.ListNodes(r.Context())
+	nodes, archived, err := fleetNodes(r, repo, "v1.Handler.GoldenSignalsFleet")
 	if err != nil {
 		return err
 	}
@@ -91,6 +93,6 @@ func (h *Handler) GoldenSignalsFleet(w http.ResponseWriter, r *http.Request) err
 		}
 		out = append(out, presentGoldenSignals(result))
 	}
-	httpx.JSON(w, r, http.StatusOK, GoldenSignalsFleetResponse{Nodes: out, Total: len(out)})
+	httpx.JSON(w, r, http.StatusOK, GoldenSignalsFleetResponse{Nodes: out, Total: len(out), Archived: archived})
 	return nil
 }

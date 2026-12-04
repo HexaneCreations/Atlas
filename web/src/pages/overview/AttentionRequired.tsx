@@ -1,6 +1,11 @@
+import { useState } from "react";
 import { Link } from "react-router";
-import { AlertTriangle, ArrowRight, Check, EyeOff } from "lucide-react";
+import { AlertTriangle, Archive, ArrowRight, Check, EyeOff } from "lucide-react";
 import { motion } from "framer-motion";
+import type { Node } from "../../api/types";
+import { Button } from "../../components/Button";
+import { ArchiveNodesModal } from "../nodes/ArchiveNode";
+import { useCanArchiveNodes } from "../../lib/nodeArchive";
 import type { Coverage, Finding, Severity } from "./findings";
 import { healthArt, patterns } from "../../lib/assets";
 
@@ -40,9 +45,12 @@ const SEVERITY: Record<
 export function AttentionRequired({
   findings,
   coverage,
+  nodes = [],
 }: {
   findings: Finding[];
   coverage: Coverage[];
+  /** Resolves a finding's archive action to the nodes it names. */
+  nodes?: Node[];
 }) {
   const critical = findings.filter((f) => f.severity === "critical").length;
   const blind = coverage.filter((c) => !c.ok);
@@ -97,15 +105,21 @@ export function AttentionRequired({
 
       <ul className="divide-y divide-border">
         {findings.map((f, i) => (
-          <FindingRow key={f.id} finding={f} index={i} />
+          <FindingRow key={f.id} finding={f} index={i} nodes={nodes} />
         ))}
       </ul>
     </section>
   );
 }
 
-function FindingRow({ finding: f, index }: { finding: Finding; index: number }) {
+function FindingRow({ finding: f, index, nodes }: { finding: Finding; index: number; nodes: Node[] }) {
   const s = SEVERITY[f.severity];
+  const canArchive = useCanArchiveNodes();
+  const [archiving, setArchiving] = useState(false);
+  const archiveTargets =
+    f.action?.kind === "archive-nodes" && canArchive
+      ? nodes.filter((n) => f.action?.nodeIDs.includes(n.node_id))
+      : [];
 
   return (
     <motion.li
@@ -156,6 +170,18 @@ function FindingRow({ finding: f, index }: { finding: Finding; index: number }) 
           className="mt-1 shrink-0 self-start text-text-subtle transition-transform group-hover:translate-x-0.5 group-hover:text-text-muted"
         />
       </Link>
+      {archiveTargets.length > 0 ? (
+        // Outside the link: a button inside an anchor is invalid and would
+        // navigate as well.
+        <div className="px-5 pb-4">
+          <Button size="sm" icon={Archive} onClick={() => { setArchiving(true); }}>
+            Archive {archiveTargets.length === 1 ? "node" : `${String(archiveTargets.length)} nodes`}
+          </Button>
+        </div>
+      ) : null}
+      {archiving ? (
+        <ArchiveNodesModal nodes={archiveTargets} archive onClose={() => { setArchiving(false); }} />
+      ) : null}
     </motion.li>
   );
 }

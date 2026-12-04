@@ -10,6 +10,7 @@ import { formatAgo, formatBytes, formatDuration, formatValue } from "../../forma
 import { useAuth } from "../../auth/AuthContext";
 import { AlertMute } from "./AlertMute";
 import { AlertRules } from "./AlertRules";
+import { ArchiveNodeSection } from "./ArchiveNode";
 import { readVitals, type Filesystem, type Interface, type Vitals } from "./nodeMetrics";
 import { UNTAGGED } from "./useNodeTable";
 
@@ -79,6 +80,7 @@ export function NodeInspector({
             <Badge tone={STATUS_TONE[node.status]} pulse={node.status === "down"}>
               {node.status}
             </Badge>
+            {node.archived_at ? <Badge tone="neutral">Archived</Badge> : null}
             <span className="text-xs text-text-muted">
               {node.environment ?? UNTAGGED}
             </span>
@@ -95,6 +97,7 @@ export function NodeInspector({
       </header>
 
       <AlertMute key={node.node_id} node={node} />
+      <ArchiveNodeSection key={`archive-${node.node_id}`} node={node} />
 
       <nav className="flex flex-wrap gap-1 border-b border-border px-2 py-1.5" role="tablist">
         {(

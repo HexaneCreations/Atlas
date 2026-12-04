@@ -66,6 +66,8 @@ func (h *Handler) HealthScore(w http.ResponseWriter, r *http.Request) error {
 type HealthScoreFleetResponse struct {
 	Nodes []HealthScoreResponse `json:"nodes"`
 	Total int                   `json:"total"`
+	// Archived counts archived nodes left out; zero with include_archived=true.
+	Archived int `json:"archived"`
 }
 
 // HealthScoreFleet returns every node Atlas has observed, each with its
@@ -79,7 +81,7 @@ func (h *Handler) HealthScoreFleet(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	nodes, err := repo.ListNodes(r.Context())
+	nodes, archived, err := fleetNodes(r, repo, "v1.Handler.HealthScoreFleet")
 	if err != nil {
 		return err
 	}
@@ -89,6 +91,6 @@ func (h *Handler) HealthScoreFleet(w http.ResponseWriter, r *http.Request) error
 		out = append(out, presentHealthScore(h.deps.HealthScore.Score(r.Context(), n.NodeID)))
 	}
 
-	httpx.JSON(w, r, http.StatusOK, HealthScoreFleetResponse{Nodes: out, Total: len(out)})
+	httpx.JSON(w, r, http.StatusOK, HealthScoreFleetResponse{Nodes: out, Total: len(out), Archived: archived})
 	return nil
 }

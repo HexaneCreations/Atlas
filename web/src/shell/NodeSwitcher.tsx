@@ -4,6 +4,7 @@ import { useNodes, usePrimaryNodeID } from "../api/queries";
 import { setSelectedNodeID } from "../lib/selectedNode";
 import { nodePrimaryLabel, nodeSecondaryLabel } from "../lib/nodeIdentity";
 import type { NodeStatus } from "../api/types";
+import { isArchived } from "../lib/nodeArchive";
 
 const STATUS_DOT: Record<NodeStatus, string> = {
   up: "bg-success",
@@ -22,7 +23,9 @@ export function NodeSwitcher() {
   const activeID = usePrimaryNodeID();
 
   const active = nodes.data?.nodes.find((n) => n.node_id === activeID);
-  const list = nodes.data?.nodes ?? [];
+  // Archived nodes are not offered, except the one already selected, so the
+  // switcher never claims a selection it does not list.
+  const list = (nodes.data?.nodes ?? []).filter((n) => !isArchived(n) || n.node_id === activeID);
 
   if (list.length <= 1) return null;
 
@@ -69,6 +72,7 @@ export function NodeSwitcher() {
                       {nodePrimaryLabel(n)}
                     </span>
                     <span className="block truncate text-text-muted">
+                      {isArchived(n) ? "archived · " : ""}
                       {n.environment ?? "untagged"}
                       {nodeSecondaryLabel(n) ? ` · ${nodeSecondaryLabel(n)}` : ""}
                     </span>

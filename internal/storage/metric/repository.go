@@ -16,10 +16,36 @@ import (
 // Repository reads and writes metric storage.
 type Repository struct {
 	pool *pgxpool.Pool
+	// onArchivedReconnect is called after an ingest has unarchived a node.
+	onArchivedReconnect func(context.Context, ArchivedReconnect)
 }
 
 // NewRepository builds a repository over an started pool.
 func NewRepository(pool *pgxpool.Pool) *Repository { return &Repository{pool: pool} }
+
+// ArchivedReconnect describes an archived node whose agent reported again and
+// was therefore unarchived by the ingest that observed it.
+type ArchivedReconnect struct {
+	NodeID     string
+	Hostname   string
+	ArchivedAt time.Time
+}
+
+// WithArchivedReconnect sets fn to be called, after commit, whenever an
+// ingest clears a node's archived_at. Set it before the repository is shared.
+func (r *Repository) WithArchivedReconnect(fn func(context.Context, ArchivedReconnect)) *Repository {
+	r.onArchivedReconnect = fn
+	return r
+}
+
+func (r *Repository) notifyArchivedReconnect(ctx context.Context, env transport.Envelope, archivedAt *time.Time) {
+	if archivedAt == nil || r.onArchivedReconnect == nil {
+		return
+	}
+	r.onArchivedReconnect(ctx, ArchivedReconnect{
+		NodeID: env.Origin.NodeID, Hostname: env.Origin.Hostname, ArchivedAt: archivedAt.UTC(),
+	})
+}
 
 // InsertBatch writes a batch of samples and refreshes the node's liveness.
 //
@@ -60,7 +86,8 @@ func (r *Repository) InsertBatch(ctx context.Context, env transport.Envelope, ba
 		}
 	}
 
-	if err := upsertNode(ctx, tx, env); err != nil {
+	wasArchived, err := upsertNode(ctx, tx, env)
+	if err != nil {
 		return err
 	}
 
@@ -100,6 +127,7 @@ func (r *Repository) InsertBatch(ctx context.Context, env transport.Envelope, ba
 	if err := tx.Commit(ctx); err != nil {
 		return errs.Wrap(err, errs.CodeUnavailable, "could not commit metric samples").WithOp(op)
 	}
+	r.notifyArchivedReconnect(ctx, env, wasArchived)
 	return nil
 }
 
@@ -122,32 +150,49 @@ func (r *Repository) UpdateClockSkew(ctx context.Context, nodeID string, skewSec
 // kernel, cores, boot time — come from the host collector via UpdateNodeFacts,
 // and using COALESCE below means an ingest from a collector that does not know
 // them cannot erase what the host collector established.
+//
+// A node that reports is alive, so an archived one is unarchived here: an
+// archive hides a node from fleet status, and a live node must never be
+// hidden. The statement returns the archived_at it cleared (NULL when the
+// node was not archived, or is new). prev locks the row and reads its latest
+// committed archived_at before the upsert runs — it is joined into the
+// insert's source for exactly that reason; read only from RETURNING it would
+// run after the update and skip the row this command changed. A concurrent
+// archive therefore lands before this read or after this write, never
+// between them.
 const upsertNodeSQL = `
+	WITH prev AS (SELECT archived_at FROM nodes WHERE node_id = $1 FOR UPDATE)
 	INSERT INTO nodes (node_id, hostname, agent_version, environment, first_seen_at, last_seen_at)
-	VALUES ($1, $2, $3, NULLIF($4, ''), now(), now())
+	SELECT $1::text, $2::text, $3::text, NULLIF($4::text, ''), now(), now()
+	FROM (SELECT 1) AS one LEFT JOIN prev ON true
 	ON CONFLICT (node_id) DO UPDATE SET
 		hostname      = COALESCE(NULLIF(EXCLUDED.hostname, ''), nodes.hostname),
 		agent_version = COALESCE(NULLIF(EXCLUDED.agent_version, ''), nodes.agent_version),
 		environment   = COALESCE(EXCLUDED.environment, nodes.environment),
-		last_seen_at  = now()`
+		last_seen_at  = now(),
+		archived_at   = NULL
+	RETURNING (SELECT archived_at FROM prev)`
 
-func upsertNode(ctx context.Context, tx pgx.Tx, env transport.Envelope) error {
-	_, err := tx.Exec(ctx, upsertNodeSQL,
-		env.Origin.NodeID, env.Origin.Hostname, env.Origin.AgentVersion, env.Origin.Environment)
+func upsertNode(ctx context.Context, q pgx.Tx, env transport.Envelope) (*time.Time, error) {
+	var wasArchived *time.Time
+	err := q.QueryRow(ctx, upsertNodeSQL,
+		env.Origin.NodeID, env.Origin.Hostname, env.Origin.AgentVersion, env.Origin.Environment).Scan(&wasArchived)
 	if err != nil {
-		return errs.Wrap(err, errs.CodeUnavailable, "could not record the node").
+		return nil, errs.Wrap(err, errs.CodeUnavailable, "could not record the node").
 			WithOp("metric.upsertNode").WithDetail("node_id", env.Origin.NodeID)
 	}
-	return nil
+	return wasArchived, nil
 }
 
 func (r *Repository) touchNode(ctx context.Context, env transport.Envelope) error {
-	_, err := r.pool.Exec(ctx, upsertNodeSQL,
-		env.Origin.NodeID, env.Origin.Hostname, env.Origin.AgentVersion, env.Origin.Environment)
+	var wasArchived *time.Time
+	err := r.pool.QueryRow(ctx, upsertNodeSQL,
+		env.Origin.NodeID, env.Origin.Hostname, env.Origin.AgentVersion, env.Origin.Environment).Scan(&wasArchived)
 	if err != nil {
 		return errs.Wrap(err, errs.CodeUnavailable, "could not record the node").
 			WithOp("metric.Repository.touchNode")
 	}
+	r.notifyArchivedReconnect(ctx, env, wasArchived)
 	return nil
 }
 

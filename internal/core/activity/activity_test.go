@@ -196,3 +196,17 @@ func TestStartRequiresABus(t *testing.T) {
 		t.Error("Start with no bus succeeded, want an error")
 	}
 }
+
+func TestObserveRecordsAnArchivedNodeReconnect(t *testing.T) {
+	r := New(Options{})
+	r.Observe(eventbus.Event{ID: "e1", Topic: TopicArchivedNodeReconnected, Subject: "web-1"})
+	r.Observe(eventbus.Event{ID: "e2", Topic: "docker.image.changed", Subject: "nginx"})
+
+	got := r.Recent(0)
+	if len(got) != 1 {
+		t.Fatalf("recorded %d entries, want only the notable one: %+v", len(got), got)
+	}
+	if got[0].Title != "Archived node reconnected" || got[0].Detail != "web-1" || got[0].Severity != SeverityInfo {
+		t.Errorf("entry = %+v", got[0])
+	}
+}

@@ -16,6 +16,7 @@ import {
   useSystemRuntime,
 } from "../api/queries";
 import { setSelectedNodeID } from "../lib/selectedNode";
+import { activeNodes } from "../lib/nodeArchive";
 import type { CollectorHealth, LatestValue, MetricUnit, Node, Series } from "../api/types";
 import { emptyArray } from "../api/empty";
 import { AttentionRequired } from "./overview/AttentionRequired";
@@ -60,8 +61,12 @@ export function OverviewPage() {
 
   // Stable identity when empty: a fresh [] each render would re-run the
   // findings memo on every poll.
-  const nodeList = nodes.data?.nodes ?? emptyArray<Node>();
-  const node = nodeList.find((n) => n.node_id === nodeID);
+  const registered = nodes.data?.nodes ?? emptyArray<Node>();
+  // Fleet status here — counts, findings, chips, environments — covers active
+  // nodes only. An archived node can still be the one being viewed, if the
+  // operator picked it explicitly.
+  const nodeList = useMemo(() => activeNodes(registered), [registered]);
+  const node = registered.find((n) => n.node_id === nodeID);
 
   const latest = useLatestMetrics(nodeID);
   const series = useMetricSeries(nodeID, CHART_METRICS, range);
@@ -169,7 +174,7 @@ export function OverviewPage() {
 
       {/* The operations centre leads with what is wrong. Everything below
           describes the machine; this says whether anyone needs to act. */}
-      <AttentionRequired findings={findings} coverage={coverage} />
+      <AttentionRequired findings={findings} coverage={coverage} nodes={nodeList} />
 
       {/* The fleet roll-up. Its chips are also the selector for the vitals
           below, so "how is the fleet" and "which host am I reading" are one

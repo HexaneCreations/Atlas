@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { Node, NodeStatus } from "../../api/types";
+import { isArchived } from "../../lib/nodeArchive";
 
 export type SortKey =
   | "hostname"
@@ -21,6 +22,8 @@ export interface Filters {
   status: "all" | NodeStatus;
   environment: string;
   platform: string;
+  /** Archived nodes are hidden unless this is set. */
+  showArchived: boolean;
 }
 
 export const DEFAULT_FILTERS: Filters = {
@@ -28,6 +31,7 @@ export const DEFAULT_FILTERS: Filters = {
   status: "all",
   environment: "all",
   platform: "all",
+  showArchived: false,
 };
 
 /**
@@ -55,19 +59,8 @@ export function useNodeTable(nodes: Node[]) {
     return [...seen].sort((a, b) => a.localeCompare(b));
   }, [nodes]);
 
-  const filtered = useMemo(() => {
-    const q = filters.search.trim().toLowerCase();
-
-    return nodes.filter((n) => {
-      if (filters.status !== "all" && n.status !== filters.status) return false;
-      if (filters.environment !== "all" && (n.environment ?? UNTAGGED) !== filters.environment) {
-        return false;
-      }
-      if (filters.platform !== "all" && n.platform !== filters.platform) return false;
-      if (!q) return true;
-      return matchesSearch(n, q);
-    });
-  }, [nodes, filters]);
+  const filtered = useMemo(() => filterNodes(nodes, filters), [nodes, filters]);
+  const archivedCount = useMemo(() => nodes.filter(isArchived).length, [nodes]);
 
   const sorted = useMemo(() => {
     const sign = direction === "asc" ? 1 : -1;
@@ -101,8 +94,23 @@ export function useNodeTable(nodes: Node[]) {
 
   return {
     filters, setFilters, environments, platforms,
-    sorted, sortKey, direction, toggleSort,
+    sorted, sortKey, direction, toggleSort, archivedCount,
   };
+}
+
+/** The explorer's predicate, exported for its own tests. */
+export function filterNodes(nodes: Node[], filters: Filters): Node[] {
+  const q = filters.search.trim().toLowerCase();
+  return nodes.filter((n) => {
+    if (!filters.showArchived && isArchived(n)) return false;
+    if (filters.status !== "all" && n.status !== filters.status) return false;
+    if (filters.environment !== "all" && (n.environment ?? UNTAGGED) !== filters.environment) {
+      return false;
+    }
+    if (filters.platform !== "all" && n.platform !== filters.platform) return false;
+    if (!q) return true;
+    return matchesSearch(n, q);
+  });
 }
 
 /** Worst first, so the default sort surfaces what needs attention. */
@@ -165,10 +173,12 @@ export function untaggedLast(a: string, b: string): number {
   return a.localeCompare(b);
 }
 
-/** Status counts for the fleet. Lives here rather than beside the summary
- *  panel so a component module does not export non-components. */
+/** Status counts for the fleet. Archived nodes are not counted: they have
+ *  been retired, and a retired server is not "not reporting". Lives here
+ *  rather than beside the summary panel so a component module does not
+ *  export non-components. */
 export function countByStatus(nodes: Node[]): Record<NodeStatus, number> {
   const out: Record<NodeStatus, number> = { up: 0, stale: 0, down: 0 };
-  for (const n of nodes) out[n.status]++;
+  for (const n of nodes) if (!isArchived(n)) out[n.status]++;
   return out;
 }

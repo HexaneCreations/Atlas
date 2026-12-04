@@ -74,6 +74,8 @@ type CapacityFleetResponse struct {
 	Total        int                       `json:"total"`
 	Status       capacityplanning.Status   `json:"status"`
 	StatusCounts map[string]int            `json:"status_counts"`
+	// Archived counts archived nodes left out; zero with include_archived=true.
+	Archived int `json:"archived"`
 }
 
 func statusRank(s capacityplanning.Status) int {
@@ -98,7 +100,7 @@ func (h *Handler) CapacityFleet(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	nodes, err := repo.ListNodes(r.Context())
+	nodes, archived, err := fleetNodes(r, repo, "v1.Handler.CapacityFleet")
 	if err != nil {
 		return err
 	}
@@ -123,7 +125,7 @@ func (h *Handler) CapacityFleet(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	httpx.JSON(w, r, http.StatusOK, CapacityFleetResponse{
-		Nodes: out, Total: len(out), Status: fleetStatus, StatusCounts: counts,
+		Nodes: out, Total: len(out), Archived: archived, Status: fleetStatus, StatusCounts: counts,
 	})
 	return nil
 }

@@ -51,6 +51,9 @@ type collectionPipeline struct {
 	// fleet-wide — see [coreeventstore.Tap]. Wires the alert rule engine in
 	// without this package depending on it.
 	onEvent func(context.Context, coreeventstore.Record)
+	// activityFeed, when set before Start, receives control-plane-derived
+	// activity entries such as an archived node reconnecting.
+	activityFeed func(eventbus.Event)
 
 	mu          sync.RWMutex
 	repo        *metric.Repository
@@ -92,11 +95,13 @@ func (c *collectionPipeline) Name() string { return "collect.pipeline" }
 func (c *collectionPipeline) Start(ctx context.Context) error {
 	const op = "app.collectionPipeline.Start"
 
-	repo := metric.NewRepository(c.pool.DB())
+	eventStore := newEventStore(storageeventstore.NewRepository(c.pool.DB()), c.onEvent)
+
+	repo := metric.NewRepository(c.pool.DB()).WithArchivedReconnect(func(ctx context.Context, r metric.ArchivedReconnect) {
+		recordArchivedReconnect(context.WithoutCancel(ctx), eventStore, c.activityFeed, c.logger, r)
+	})
 	sink := metric.NewSink(repo, c.logger)
 	tr := transport.NewInProcess(sink)
-
-	eventStore := newEventStore(storageeventstore.NewRepository(c.pool.DB()), c.onEvent)
 	eventWriter := coreeventstore.New(coreeventstore.Options{
 		Bus: c.bus, Store: eventStore,
 		NodeID: c.identity.NodeID, Logger: c.logger,

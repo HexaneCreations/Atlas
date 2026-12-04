@@ -467,6 +467,16 @@ export async function unmuteNodeAlerts(nodeID: string): Promise<void> {
   await request(`/nodes/${encodeURIComponent(nodeID)}/alerts-mute`, { method: "DELETE" });
 }
 
+/** Archives a node: no alerts, out of fleet status, history kept. */
+export async function archiveNode(nodeID: string): Promise<NodeAlertsResponse> {
+  const response = await request(`/nodes/${encodeURIComponent(nodeID)}/archive`, { method: "POST" });
+  return (await response.json()) as NodeAlertsResponse;
+}
+
+export async function unarchiveNode(nodeID: string): Promise<void> {
+  await request(`/nodes/${encodeURIComponent(nodeID)}/archive`, { method: "DELETE" });
+}
+
 const alertRulesPath = (nodeID: string) => `/nodes/${encodeURIComponent(nodeID)}/alert-rules`;
 
 export async function fetchNodeAlertRules(nodeID: string, signal?: AbortSignal): Promise<ListNodeAlertRulesResponse> {

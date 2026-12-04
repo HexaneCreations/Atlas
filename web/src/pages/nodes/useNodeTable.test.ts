@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Node } from "../../api/types";
-import { compare, matchesSearch } from "./useNodeTable";
+import { DEFAULT_FILTERS, compare, countByStatus, filterNodes, matchesSearch } from "./useNodeTable";
 
 function node(over: Partial<Node> = {}): Node {
   return {
@@ -70,5 +70,28 @@ describe("sorting by IP", () => {
       const b = node({ node_id: "b" });
       expect(compare(a, b, "ip")).toBe(0);
     });
+  });
+});
+
+describe("archived nodes in the explorer", () => {
+  const live = node({ node_id: "live", status: "up" });
+  const gone = node({ node_id: "gone", status: "down", archived_at: "2026-11-01T00:00:00Z" });
+  const ids = (ns: Node[]) => ns.map((n) => n.node_id);
+
+  it("hides archived nodes by default", () => {
+    expect(ids(filterNodes([live, gone], DEFAULT_FILTERS))).toEqual(["live"]);
+  });
+
+  it("shows them with the toggle on, alongside the active ones", () => {
+    expect(ids(filterNodes([live, gone], { ...DEFAULT_FILTERS, showArchived: true }))).toEqual(["live", "gone"]);
+  });
+
+  it("still applies the other filters to archived nodes when shown", () => {
+    const f = { ...DEFAULT_FILTERS, showArchived: true, status: "up" as const };
+    expect(ids(filterNodes([live, gone], f))).toEqual(["live"]);
+  });
+
+  it("does not count an archived node in the status counts", () => {
+    expect(countByStatus([live, gone])).toEqual({ up: 1, stale: 0, down: 0 });
   });
 });

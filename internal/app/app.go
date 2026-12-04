@@ -130,6 +130,7 @@ func New(cfg *config.Config, logger *slog.Logger) (*App, error) {
 	}
 	collection := newCollectionPipeline(cfg, logger, bus, pool, identity, onEvent)
 	activityLog := activity.New(activity.Options{Bus: bus, Logger: logger})
+	collection.activityFeed = activityLog.Observe
 	fleetPipe := newFleetPipeline(cfg, logger, pool, collection, onEvent)
 
 	healthReg := health.NewRegistry(logger)

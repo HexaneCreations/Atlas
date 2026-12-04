@@ -47,12 +47,14 @@ import {
   grantPageAccess,
   grantRole,
   muteNodeAlerts,
+  archiveNode,
   resetPassword,
   revokeInstallCommand,
   revokePageAccess,
   revokeRole,
   revokeRoleAccess,
   unmuteNodeAlerts,
+  unarchiveNode,
   fetchNodeAlertRules,
   resetNodeAlertRule,
   setNodeAlertRule,
@@ -60,6 +62,7 @@ import {
 } from "./client";
 import { emptyArray } from "./empty";
 import { useSelectedNodeID } from "../lib/selectedNode";
+import { activeNodes } from "../lib/nodeArchive";
 import { applyOverride } from "../lib/alertRules";
 import type {
   ListMonitorAlertRulesResponse,
@@ -253,11 +256,15 @@ export function useMetricSeries(nodeID: string | undefined, metrics: string[], r
  * never selected and could not see in their own node list.
  */
 export function selectPrimaryNodeID(
-  visibleNodes: { node_id: string }[],
+  visibleNodes: { node_id: string; archived_at?: string | null }[],
   collectorNodeID: string | undefined,
   explicitlySelected: string | null,
 ): string | undefined {
   if (explicitlySelected) return explicitlySelected;
+  // An archived node is never the default. If every visible node is
+  // archived, fall back to them rather than to nothing.
+  const active = activeNodes(visibleNodes);
+  if (active.length > 0) visibleNodes = active;
 
   // The collectors endpoint reports the node this Atlas instance is actually
   // collecting for — stable across the reporting-order churn `nodes[0]`
@@ -846,6 +853,22 @@ export function useMuteNode() {
       else await unmuteNodeAlerts(nodeID);
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: nodeKeys.all, exact: true }),
+  });
+}
+
+/** Archives the given nodes, or unarchives them when `archived` is false.
+ *  Every node is attempted; the first failure is thrown afterwards. */
+export function useArchiveNodes() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ nodeIDs, archived }: { nodeIDs: string[]; archived: boolean }) => {
+      const results = await Promise.allSettled(
+        nodeIDs.map((id) => (archived ? archiveNode(id) : unarchiveNode(id))),
+      );
+      const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+      if (failed) throw failed.reason instanceof Error ? failed.reason : new Error(String(failed.reason));
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: nodeKeys.all, exact: true }),
   });
 }
 

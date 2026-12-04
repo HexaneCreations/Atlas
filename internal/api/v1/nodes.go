@@ -2,6 +2,7 @@ package v1
 
 import (
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/hexane/atlas/internal/api/session"
@@ -231,4 +232,34 @@ func (h *Handler) repository() (*metric.Repository, error) {
 			WithOp("v1.Handler.repository")
 	}
 	return repo, nil
+}
+
+// fleetNodes lists the nodes a fleet aggregation covers: every node except
+// archived ones, unless the request passes include_archived=true. archived
+// counts the nodes left out.
+func fleetNodes(r *http.Request, repo *metric.Repository, op string) (nodes []metric.Node, archived int, err error) {
+	include := false
+	if raw := r.URL.Query().Get("include_archived"); raw != "" {
+		include, err = strconv.ParseBool(raw)
+		if err != nil {
+			return nil, 0, errs.New(errs.CodeInvalidArgument, "include_archived must be true or false").
+				WithOp(op).WithDetail("field", "include_archived")
+		}
+	}
+	all, err := repo.ListNodes(r.Context())
+	if err != nil {
+		return nil, 0, err
+	}
+	if include {
+		return all, 0, nil
+	}
+	nodes = make([]metric.Node, 0, len(all))
+	for _, n := range all {
+		if n.ArchivedAt != nil {
+			archived++
+			continue
+		}
+		nodes = append(nodes, n)
+	}
+	return nodes, archived, nil
 }
