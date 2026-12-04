@@ -83,6 +83,8 @@ func run() error {
 		return pageAccessCommand(configPath, flags.Args()[1:])
 	case "role-access":
 		return roleAccessCommand(configPath, flags.Args()[1:])
+	case "events":
+		return eventsCommand(configPath, flags.Args()[1:])
 	case "version":
 		fmt.Println(build.Current())
 		return nil
@@ -107,6 +109,7 @@ Commands:
   peer              authorize, list or revoke an agent libp2p Peer ID
   grant             authorize or revoke an AgentOps operation grant for a node
   user              create/list human users and grant/revoke their node roles
+  events            maintenance of the durable event log (purge-docker-daemon)
   version           print build information
 
 Flags:

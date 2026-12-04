@@ -3,6 +3,7 @@ package docker
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/hexane/atlas/internal/core/collect"
@@ -142,7 +143,15 @@ func (s *eventStreamer) Stream(ctx context.Context, out chan<- collect.Sample) e
 }
 
 func (s *eventStreamer) handle(ctx context.Context, e Event, out chan<- collect.Sample) {
-	topic, chartable := classify(e)
+	topic, chartable, keep := classify(e)
+	if !keep {
+		return
+	}
+
+	action := e.Action
+	if topic == TopicDaemonEvent {
+		action = trimAction(action)
+	}
 
 	if s.bus != nil {
 		s.bus.Publish(ctx, eventbus.Event{
@@ -154,10 +163,10 @@ func (s *eventStreamer) handle(ctx context.Context, e Event, out chan<- collect.
 				ContainerID: e.ActorID,
 				Name:        e.ActorName,
 				Image:       e.Attributes["image"],
-				Action:      e.Action,
+				Action:      action,
 				ExitCode:    e.Attributes["exitCode"],
 				Health:      e.Attributes["health_status"],
-				Attributes:  e.Attributes,
+				Attributes:  sanitizeAttributes(topic, e.Attributes),
 				At:          e.Time,
 			},
 		})
@@ -188,48 +197,52 @@ func (s *eventStreamer) handle(ctx context.Context, e Event, out chan<- collect.
 	}
 }
 
-// classify maps a daemon event to a topic, and says whether it is worth
-// charting.
+// classify maps a daemon event to a topic, says whether it is worth
+// charting, and whether it may leave the host at all (keep false for exec
+// events, whose action carries the full command line).
 //
 // Most events are not. A busy CI host emits thousands of image pull, tag, and
 // untag events an hour; charting them would bury the handful that indicate a
 // problem. Only lifecycle transitions and failures become samples.
-func classify(e Event) (eventbus.Topic, bool) {
+func classify(e Event) (topic eventbus.Topic, chartable, keep bool) {
 	if e.Type != "container" {
 		switch e.Type {
 		case "image":
-			return TopicImageChanged, false
+			return TopicImageChanged, false, true
 		case "volume":
-			return TopicVolumeChanged, false
+			return TopicVolumeChanged, false, true
 		case "network":
-			return TopicNetworkChanged, false
+			return TopicNetworkChanged, false, true
 		default:
-			return TopicDaemonEvent, false
+			return TopicDaemonEvent, false, true
 		}
 	}
 
 	switch e.Action {
 	case "start":
-		return TopicContainerStarted, true
+		return TopicContainerStarted, true, true
 	case "stop", "kill":
-		return TopicContainerStopped, true
+		return TopicContainerStopped, true, true
 	case "die":
-		return TopicContainerDied, true
+		return TopicContainerDied, true, true
 	case "oom":
 		// An OOM kill is the single most actionable container event: the
 		// container was killed for exceeding its memory limit, and no
 		// instantaneous memory reading will show it after the fact.
-		return TopicContainerOOM, true
+		return TopicContainerOOM, true, true
 	case "create":
-		return TopicContainerCreated, false
+		return TopicContainerCreated, false, true
 	case "destroy":
-		return TopicContainerDestroyed, false
+		return TopicContainerDestroyed, false, true
 	default:
 		// health_status arrives as "health_status: healthy".
-		if len(e.Action) >= 13 && e.Action[:13] == "health_status" {
-			return TopicContainerHealth, true
+		if strings.HasPrefix(e.Action, "health_status") {
+			return TopicContainerHealth, true, true
 		}
-		return TopicDaemonEvent, false
+		if isExecAction(e.Action) {
+			return TopicDaemonEvent, false, false
+		}
+		return TopicDaemonEvent, false, true
 	}
 }
 

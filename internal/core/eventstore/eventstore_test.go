@@ -87,3 +87,34 @@ func TestWriterStopIsIdempotent(t *testing.T) {
 		t.Fatalf("second stop: %v", err)
 	}
 }
+
+func TestSanitizeRewritesAndRefusesBeforeTheTapSeesThem(t *testing.T) {
+	inner := &fakeStore{}
+	var observed []string
+	tapped := eventstore.Tap(inner, func(_ context.Context, rec eventstore.Record) {
+		observed = append(observed, string(rec.Payload))
+	})
+	store := eventstore.Sanitize(tapped, func(rec *eventstore.Record) bool {
+		if rec.Topic == "refused" {
+			return false
+		}
+		rec.Payload = []byte(`{"clean":true}`)
+		return true
+	})
+
+	ctx := context.Background()
+	if err := store.Insert(ctx, eventstore.Record{ID: "1", Topic: "refused", Payload: []byte(`{"secret":1}`)}); err != nil {
+		t.Fatalf("refused insert returned %v, want nil", err)
+	}
+	if err := store.Insert(ctx, eventstore.Record{ID: "2", Topic: "kept", Payload: []byte(`{"secret":1}`)}); err != nil {
+		t.Fatal(err)
+	}
+
+	got := inner.all()
+	if len(got) != 1 || got[0].ID != "2" || string(got[0].Payload) != `{"clean":true}` {
+		t.Fatalf("stored = %+v", got)
+	}
+	if len(observed) != 1 || observed[0] != `{"clean":true}` {
+		t.Errorf("tap observed %v, want only the sanitized record", observed)
+	}
+}

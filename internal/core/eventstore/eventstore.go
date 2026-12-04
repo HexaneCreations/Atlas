@@ -76,6 +76,26 @@ func (t tappedStore) Insert(ctx context.Context, rec Record) error {
 	return nil
 }
 
+// Sanitize wraps a Store so fn may rewrite each record, or refuse it by
+// returning false, before it is inserted. A refused record is not an error:
+// the caller sees success and nothing is stored. Wrap it outside [Tap] so a
+// refused record is never observed either.
+func Sanitize(store Store, fn func(*Record) bool) Store {
+	return sanitizedStore{store: store, fn: fn}
+}
+
+type sanitizedStore struct {
+	store Store
+	fn    func(*Record) bool
+}
+
+func (s sanitizedStore) Insert(ctx context.Context, rec Record) error {
+	if s.fn != nil && !s.fn(&rec) {
+		return nil
+	}
+	return s.store.Insert(ctx, rec)
+}
+
 // Writer subscribes to a local event bus and durably persists every event,
 // attributed to one node.
 type Writer struct {

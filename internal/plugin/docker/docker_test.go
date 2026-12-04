@@ -288,26 +288,36 @@ func TestEventClassification(t *testing.T) {
 		event     Event
 		topic     eventbus.Topic
 		chartable bool
+		keep      bool
 	}{
-		{Event{Type: "container", Action: "start"}, TopicContainerStarted, true},
-		{Event{Type: "container", Action: "die"}, TopicContainerDied, true},
-		{Event{Type: "container", Action: "oom"}, TopicContainerOOM, true},
-		{Event{Type: "container", Action: "health_status: unhealthy"}, TopicContainerHealth, true},
+		{Event{Type: "container", Action: "start"}, TopicContainerStarted, true, true},
+		{Event{Type: "container", Action: "die"}, TopicContainerDied, true, true},
+		{Event{Type: "container", Action: "oom"}, TopicContainerOOM, true, true},
+		{Event{Type: "container", Action: "health_status: unhealthy"}, TopicContainerHealth, true, true},
 		// A busy CI host emits thousands of these an hour; charting them would
 		// bury the events that indicate a problem.
-		{Event{Type: "container", Action: "create"}, TopicContainerCreated, false},
-		{Event{Type: "image", Action: "pull"}, TopicImageChanged, false},
-		{Event{Type: "network", Action: "connect"}, TopicNetworkChanged, false},
-		{Event{Type: "daemon", Action: "reload"}, TopicDaemonEvent, false},
+		{Event{Type: "container", Action: "create"}, TopicContainerCreated, false, true},
+		{Event{Type: "image", Action: "pull"}, TopicImageChanged, false, true},
+		{Event{Type: "network", Action: "connect"}, TopicNetworkChanged, false, true},
+		{Event{Type: "daemon", Action: "reload"}, TopicDaemonEvent, false, true},
+		{Event{Type: "container", Action: "rename"}, TopicDaemonEvent, false, true},
+		// Exec actions carry the full command line and never leave the host.
+		{Event{Type: "container", Action: "exec_create: /bin/sh -c pg_isready -U postgres"}, TopicDaemonEvent, false, false},
+		{Event{Type: "container", Action: "exec_start: redis-cli ping"}, TopicDaemonEvent, false, false},
+		{Event{Type: "container", Action: "exec_die"}, TopicDaemonEvent, false, false},
+		{Event{Type: "container", Action: "exec_detach"}, TopicDaemonEvent, false, false},
 	}
 
 	for _, tt := range tests {
-		topic, chartable := classify(tt.event)
+		topic, chartable, keep := classify(tt.event)
 		if topic != tt.topic {
 			t.Errorf("%s/%s topic = %q, want %q", tt.event.Type, tt.event.Action, topic, tt.topic)
 		}
 		if chartable != tt.chartable {
 			t.Errorf("%s/%s chartable = %v, want %v", tt.event.Type, tt.event.Action, chartable, tt.chartable)
+		}
+		if keep != tt.keep {
+			t.Errorf("%s/%s keep = %v, want %v", tt.event.Type, tt.event.Action, keep, tt.keep)
 		}
 	}
 }

@@ -101,10 +101,7 @@ func (f *fleetPipeline) Start(ctx context.Context) error {
 	metricRepo := f.collection.Repository()
 	enroller := corefleet.NewEnroller(ca, fleetRepo, fleetRepo, fleetRepo, fleetRepo)
 
-	eventStore := coreeventstore.Store(storageeventstore.NewRepository(f.pool.DB()))
-	if f.onEvent != nil {
-		eventStore = coreeventstore.Tap(eventStore, f.onEvent)
-	}
+	eventStore := newEventStore(storageeventstore.NewRepository(f.pool.DB()), f.onEvent)
 
 	router := transport.NewRouter()
 	if err := router.Register(metric.NewSink(metricRepo, f.logger)); err != nil {

@@ -96,10 +96,7 @@ func (c *collectionPipeline) Start(ctx context.Context) error {
 	sink := metric.NewSink(repo, c.logger)
 	tr := transport.NewInProcess(sink)
 
-	eventStore := coreeventstore.Store(storageeventstore.NewRepository(c.pool.DB()))
-	if c.onEvent != nil {
-		eventStore = coreeventstore.Tap(eventStore, c.onEvent)
-	}
+	eventStore := newEventStore(storageeventstore.NewRepository(c.pool.DB()), c.onEvent)
 	eventWriter := coreeventstore.New(coreeventstore.Options{
 		Bus: c.bus, Store: eventStore,
 		NodeID: c.identity.NodeID, Logger: c.logger,
@@ -454,4 +451,23 @@ func (r factsRecorder) UpdateNodeFacts(ctx context.Context, nodeID string, facts
 		BootTime:     facts.BootTime,
 		HardwareUUID: facts.HardwareUUID,
 	})
+}
+
+// newEventStore is the one write path for durable events, local and
+// fleet-forwarded alike: sanitized first, so a refused or rewritten record
+// is all the tap (alerting) ever observes.
+func newEventStore(repo coreeventstore.Store, onEvent func(context.Context, coreeventstore.Record)) coreeventstore.Store {
+	store := repo
+	if onEvent != nil {
+		store = coreeventstore.Tap(store, onEvent)
+	}
+	return coreeventstore.Sanitize(store, sanitizeEvent)
+}
+
+// sanitizeEvent applies the Docker plugin's storage rules, which also cover
+// agents that predate them.
+func sanitizeEvent(rec *coreeventstore.Record) bool {
+	payload, keep := docker.SanitizePayload(rec.Topic, rec.Payload)
+	rec.Payload = payload
+	return keep
 }

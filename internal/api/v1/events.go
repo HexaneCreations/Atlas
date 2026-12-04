@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/hexane/atlas/internal/core/eventstore"
+	"github.com/hexane/atlas/internal/core/pageauthz"
+	"github.com/hexane/atlas/internal/core/user"
 	"github.com/hexane/atlas/internal/platform/errs"
 	"github.com/hexane/atlas/internal/platform/httpx"
 )
@@ -35,6 +37,18 @@ type ListEventsResponse struct {
 	Total  int             `json:"total"`
 }
 
+// requireEventAccess gates the event log: node.read for the node named by
+// ?node=, and a fleet-wide node.read grant (or superadmin) for a query that
+// spans every node. Unlike [Handler.requireNode], an absent ?node= is not
+// resolved to this server's own node, because the query is not scoped to it.
+func (h *Handler) requireEventAccess(r *http.Request) error {
+	if strings.TrimSpace(r.URL.Query().Get("node")) != "" {
+		_, err := h.requireNode(r, user.PermissionNodeRead, pageauthz.PageNone)
+		return err
+	}
+	return h.requirePermission(r, user.PermissionNodeRead, pageauthz.PageNone)
+}
+
 // ListEvents returns durable events, newest first, filtered by node, topic,
 // and time range.
 func (h *Handler) ListEvents(w http.ResponseWriter, r *http.Request) error {
@@ -42,6 +56,9 @@ func (h *Handler) ListEvents(w http.ResponseWriter, r *http.Request) error {
 
 	if h.deps.EventStore == nil {
 		return errs.New(errs.CodeNotImplemented, "the event store is not enabled").WithOp(op)
+	}
+	if err := h.requireEventAccess(r); err != nil {
+		return err
 	}
 
 	q := r.URL.Query()

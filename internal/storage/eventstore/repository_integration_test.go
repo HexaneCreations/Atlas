@@ -29,6 +29,12 @@ const testDatabaseURLEnv = "ATLAS_TEST_DATABASE_URL"
 
 func newRepository(t *testing.T) *eventstore.Repository {
 	t.Helper()
+	return eventstore.NewRepository(newTestPool(t))
+}
+
+// newTestPool returns a pool on a fresh, fully migrated database.
+func newTestPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
 
 	dsn := os.Getenv(testDatabaseURLEnv)
 	if dsn == "" {
@@ -80,7 +86,7 @@ func newRepository(t *testing.T) *eventstore.Repository {
 		t.Fatalf("apply migrations: %v", err)
 	}
 
-	return eventstore.NewRepository(pool.DB())
+	return pool.DB()
 }
 
 func TestInsertPersistsAndQueryReturnsEvents(t *testing.T) {
