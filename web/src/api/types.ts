@@ -462,6 +462,31 @@ export interface LatestResponse {
   total: number;
 }
 
+/** GET /memory/consumers: a node's top memory consumers. The two lists are
+ *  separate measurements that overlap; neither is subtracted from the other. */
+export interface NodeMemoryResponse {
+  node_id: string;
+  state: "ok" | "archived" | "no_data";
+  host: {
+    used_percent: number;
+    /** Reclaimable; not counted in used_percent. Null where unreported. */
+    cached_bytes: number | null;
+    buffers_bytes: number | null;
+    total_bytes: number | null;
+    time: string;
+  } | null;
+  containers: {
+    name: string;
+    compose_project?: string;
+    compose_service?: string;
+    usage_bytes: number;
+    limit_bytes: number | null;
+    percent: number | null;
+    time: string;
+  }[];
+  processes: { name: string; rss_bytes: number; time: string }[];
+}
+
 export interface SeriesPoint {
   time: string;
   value: number;

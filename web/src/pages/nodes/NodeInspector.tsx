@@ -11,6 +11,7 @@ import { useAuth } from "../../auth/AuthContext";
 import { AlertMute } from "./AlertMute";
 import { AlertRules } from "./AlertRules";
 import { ArchiveNodeSection } from "./ArchiveNode";
+import { MemoryConsumers } from "./MemoryConsumers";
 import { readVitals, type Filesystem, type Interface, type Vitals } from "./nodeMetrics";
 import { UNTAGGED } from "./useNodeTable";
 
@@ -253,6 +254,8 @@ function Resources({ vitals: v, node }: { vitals: Vitals; node: Node }) {
           </div>
         ) : null}
       </section>
+
+      <MemoryConsumers key={node.node_id} nodeID={node.node_id} />
 
       <section>
         <h3 className="eyebrow mb-2">Load average</h3>

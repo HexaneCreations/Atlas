@@ -402,6 +402,7 @@ func (h *Handler) Mount(mux Registrar) {
 
 	mux.Handle("GET "+Prefix+"/metrics", httpx.Handler(h.QueryMetrics))
 	mux.Handle("GET "+Prefix+"/metrics/latest", httpx.Handler(h.LatestMetrics))
+	mux.Handle("GET "+Prefix+"/memory/consumers", httpx.Handler(h.NodeMemory))
 	mux.Handle("GET "+Prefix+"/metrics/names", httpx.Handler(h.ListMetricNames))
 
 	mux.Handle("GET "+Prefix+"/collectors", httpx.Handler(h.ListCollectors))

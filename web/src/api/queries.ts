@@ -92,6 +92,7 @@ import type {
   ServiceDetail,
   ServiceGraph,
   LatestResponse,
+  NodeMemoryResponse,
   LatestValue,
   ListNodesResponse,
   MetricsResponse,
@@ -179,6 +180,7 @@ export function useSystemRuntime() {
 export const nodeKeys = {
   all: ["nodes"] as const,
   latest: (nodeID: string) => ["nodes", nodeID, "latest"] as const,
+  memory: (nodeID: string) => ["nodes", nodeID, "memory"] as const,
   series: (nodeID: string, metrics: string[], range: string) =>
     ["nodes", nodeID, "series", metrics.join(","), range] as const,
   collectors: ["collectors"] as const,
@@ -208,6 +210,18 @@ export function useLatestMetrics(nodeID: string | undefined) {
     enabled: Boolean(nodeID),
     refetchInterval: REFRESH_INTERVAL_MS,
     refetchIntervalInBackground: true,
+    retry: retryPolicy,
+  });
+}
+
+/** A node's top memory consumers: containers and host processes. */
+export function useNodeMemory(nodeID: string | undefined) {
+  return useQuery({
+    queryKey: nodeKeys.memory(nodeID ?? ""),
+    queryFn: ({ signal }) =>
+      apiGet<NodeMemoryResponse>(`/memory/consumers?node=${encodeURIComponent(nodeID ?? "")}`, { signal }),
+    enabled: Boolean(nodeID),
+    refetchInterval: REFRESH_INTERVAL_MS,
     retry: retryPolicy,
   });
 }
