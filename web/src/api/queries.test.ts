@@ -92,6 +92,33 @@ describe("selectPrimaryNodeID", () => {
     expect(selectPrimaryNodeID([{ node_id: "gone", archived_at: "2026-11-01T00:00:00Z" }], undefined, null)).toBe("gone");
   });
 
+  it("never defaults onto the server's own node when local collection is disabled", () => {
+    const visible = [
+      { node_id: "server-local", archived_at: null },
+      { node_id: "agent-node", archived_at: null },
+    ];
+    expect(selectPrimaryNodeID(visible, "server-local", null, false)).toBe("agent-node");
+  });
+
+  it("with local collection disabled, uses the first visible non-archived node", () => {
+    const visible = [
+      { node_id: "gone", archived_at: "2026-11-01T00:00:00Z" },
+      { node_id: "server-local", archived_at: "2026-12-01T00:00:00Z" },
+      { node_id: "agent-a", archived_at: null },
+      { node_id: "agent-b", archived_at: null },
+    ];
+    expect(selectPrimaryNodeID(visible, "server-local", null, false)).toBe("agent-a");
+  });
+
+  it("falls back to the disabled local node only when it is the only node", () => {
+    expect(selectPrimaryNodeID([{ node_id: "server-local", archived_at: null }], "server-local", null, false)).toBe("server-local");
+  });
+
+  it("keeps an explicit selection even with local collection disabled", () => {
+    const visible = [{ node_id: "server-local", archived_at: null }, { node_id: "agent", archived_at: null }];
+    expect(selectPrimaryNodeID(visible, "server-local", "server-local", false)).toBe("server-local");
+  });
+
   it("returns undefined rather than a stale pick when no nodes are visible at all", () => {
     expect(selectPrimaryNodeID([], "control-plane-host", null)).toBeUndefined();
   });

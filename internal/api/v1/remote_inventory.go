@@ -45,7 +45,11 @@ func resolveInventory[T any](
 	if err != nil {
 		return zero, inventory.Meta{}, err
 	}
-	if scope.IsLocal(h.deps.Collection.Identity().NodeID) {
+	isLocal, err := h.localScope(scope, op, string(subject))
+	if err != nil {
+		return zero, inventory.Meta{}, err
+	}
+	if isLocal {
 		if perr := h.requirePlugin(pluginID); perr != nil {
 			// The plugin backing this subject is not active in this process.
 			// A co-located agent may have pushed a snapshot for this same

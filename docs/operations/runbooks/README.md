@@ -169,6 +169,42 @@ behind — never that a publisher is blocked.
 
 ---
 
+## Retire the server's local node
+
+**Trigger:** an atlas-agent is installed on the host atlas-server runs on, so
+the same machine appears twice: the server's built-in local node and the
+agent's node. Events and alert-rule matches are duplicated, and the local node
+(which sees only the server container) can show incomplete data.
+
+1. Confirm the agent's node is reporting: on the Nodes page it shows
+   `reporting`, and its containers and disks are populated.
+2. Note the local node id: `curl -s <atlas>/api/v1/collectors | jq -r .node_id`
+3. Set `collection.enabled: false`, or `ATLAS_COLLECTION_ENABLED=false` in the
+   server's environment.
+4. Restart Atlas (see [Restart Atlas](#restart-atlas)). The startup log says
+   `local collection disabled`, and warns
+   `local collection disabled but the local node is not archived` while the
+   local node is still active.
+5. Archive the local node: Nodes page, its row menu, **Archive node**. Its
+   history is kept.
+
+**Verify:**
+- `curl -s <atlas>/api/v1/collectors | jq '{collection_enabled, plugins, collectors}'`
+  shows `false` and two empty lists.
+- After a restart, the startup log no longer warns about the local node.
+- The Overview fleet count no longer includes the local node, and it does not
+  return to "reporting".
+
+**Order matters.** Archive the node only after step 4. Archived nodes
+unarchive themselves on any report, and the server's own collection is a
+report: archived while collection is still on, the local node comes back
+within one collection interval.
+
+**To undo:** set `collection.enabled` back to `true` and restart. The local
+node reports again and is unarchived automatically.
+
+---
+
 ## Writing a new runbook
 
 - State the **trigger** first: the observable condition, not the diagnosis.

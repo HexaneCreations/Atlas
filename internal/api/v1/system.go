@@ -246,6 +246,10 @@ type CollectionSource interface {
 	SchedulerStats() scheduler.Stats
 	IngestStats() metric.Stats
 	Identity() hostid.Identity
+	// LocalCollectionEnabled is false when collection.enabled is off: this
+	// server then reads nothing on its own host, and every request scoped
+	// to its node id is refused (see [Handler.localScope]).
+	LocalCollectionEnabled() bool
 	// DockerClient is nil where Docker is absent, which is the normal state on
 	// most hosts rather than a failure.
 	DockerClient() docker.Client
@@ -276,6 +280,19 @@ type CollectionSource interface {
 // rather than having to assume.
 func (h *Handler) scopeFrom(r *http.Request) inventory.Scope {
 	return inventory.Scope{NodeID: strings.TrimSpace(r.URL.Query().Get("node"))}
+}
+
+// localScope reports whether scope names the host this server runs on. With
+// local collection disabled that host has no reader here, so such a scope is
+// an error, never a local read or a fallback to a stored snapshot.
+func (h *Handler) localScope(scope inventory.Scope, op, subject string) (bool, error) {
+	if h.deps.Collection == nil || !scope.IsLocal(h.deps.Collection.Identity().NodeID) {
+		return false, nil
+	}
+	if !h.deps.Collection.LocalCollectionEnabled() {
+		return true, inventory.ErrLocalCollectionDisabled(op, h.resolvedNode(scope), subject)
+	}
+	return true, nil
 }
 
 // resolvedNode reports which node a scope actually addressed, for echoing back

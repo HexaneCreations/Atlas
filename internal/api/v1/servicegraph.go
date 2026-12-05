@@ -305,6 +305,9 @@ func (h *Handler) ServiceImpact(w http.ResponseWriter, r *http.Request) error {
 func (h *Handler) serviceGraph(ctx context.Context, scope inventory.Scope) (*service.Graph, error) {
 	const op = "v1.Handler.serviceGraph"
 
+	if _, err := h.localScope(scope, op, "service dependency graph"); err != nil {
+		return nil, err
+	}
 	if err := h.requirePlugin("service"); err != nil {
 		return nil, err
 	}

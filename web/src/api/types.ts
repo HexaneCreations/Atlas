@@ -521,6 +521,9 @@ export interface CollectorHealth {
 /** GET /api/v1/collectors */
 export interface CollectorsResponse {
   node_id: string;
+  /** collection.enabled. False: this server reads nothing on its own host,
+   *  and node_id names a node nothing reports for. */
+  collection_enabled: boolean;
   plugins: PluginState[];
   collectors: CollectorHealth[];
   scheduler: {

@@ -102,6 +102,18 @@ func (c *collectionPipeline) Start(ctx context.Context) error {
 	})
 	sink := metric.NewSink(repo, c.logger)
 	tr := transport.NewInProcess(sink)
+
+	// With local collection off, the repository, sink and transport still
+	// exist: the fleet pipeline ingests agents through them. Nothing reads
+	// this host, so no plugin, scheduler or local event writer starts.
+	if !c.cfg.Collection.Enabled {
+		c.mu.Lock()
+		c.repo, c.sink, c.transport = repo, sink, tr
+		c.mu.Unlock()
+		c.warnIfLocalNodeActive(ctx, repo)
+		return nil
+	}
+
 	eventWriter := coreeventstore.New(coreeventstore.Options{
 		Bus: c.bus, Store: eventStore,
 		NodeID: c.identity.NodeID, Logger: c.logger,
@@ -237,6 +249,31 @@ func (c *collectionPipeline) Stop(ctx context.Context) error {
 	return errs.Join(failures...)
 }
 
+// warnIfLocalNodeActive tells the operator to archive this server's own node
+// once local collection is off: nothing reports for it any more, so it would
+// otherwise sit in fleet status as "not reporting".
+func (c *collectionPipeline) warnIfLocalNodeActive(ctx context.Context, repo *metric.Repository) {
+	node, err := repo.GetNode(ctx, c.identity.NodeID)
+	switch {
+	case errs.CodeOf(err) == errs.CodeNotFound:
+		c.logger.InfoContext(ctx, "local collection disabled",
+			slog.String("node_id", c.identity.NodeID))
+	case err != nil:
+		c.logger.WarnContext(ctx, "local collection disabled; could not check the local node",
+			slog.String("node_id", c.identity.NodeID), slog.String("error", err.Error()))
+	case node.ArchivedAt == nil:
+		c.logger.WarnContext(ctx, "local collection disabled but the local node is not archived; it will show as not reporting",
+			slog.String("node_id", c.identity.NodeID), slog.String("hostname", node.Hostname),
+			slog.String("remedy", "archive this node from the Nodes page"))
+	default:
+		c.logger.InfoContext(ctx, "local collection disabled",
+			slog.String("node_id", c.identity.NodeID))
+	}
+}
+
+// LocalCollectionEnabled reports collection.enabled.
+func (c *collectionPipeline) LocalCollectionEnabled() bool { return c.cfg.Collection.Enabled }
+
 // Repository returns the metric repository, or nil before Start.
 func (c *collectionPipeline) Repository() *metric.Repository {
 	c.mu.RLock()
@@ -303,6 +340,9 @@ func (c *collectionPipeline) Processes(ctx context.Context, scope inventory.Scop
 	if !scope.IsLocal(c.identity.NodeID) {
 		return nil, inventory.ErrRemoteUnavailable(op, scope.NodeID, "process inventory")
 	}
+	if !c.cfg.Collection.Enabled {
+		return nil, inventory.ErrLocalCollectionDisabled(op, c.identity.NodeID, "process inventory")
+	}
 
 	c.mu.RLock()
 	p := c.process
@@ -320,6 +360,9 @@ func (c *collectionPipeline) Services(ctx context.Context, scope inventory.Scope
 
 	if !scope.IsLocal(c.identity.NodeID) {
 		return nil, inventory.ErrRemoteUnavailable(op, scope.NodeID, "service inventory")
+	}
+	if !c.cfg.Collection.Enabled {
+		return nil, inventory.ErrLocalCollectionDisabled(op, c.identity.NodeID, "service inventory")
 	}
 
 	c.mu.RLock()
@@ -339,6 +382,9 @@ func (c *collectionPipeline) ServiceGraph(ctx context.Context, scope inventory.S
 	if !scope.IsLocal(c.identity.NodeID) {
 		return nil, inventory.ErrRemoteUnavailable(op, scope.NodeID, "service dependency graph")
 	}
+	if !c.cfg.Collection.Enabled {
+		return nil, inventory.ErrLocalCollectionDisabled(op, c.identity.NodeID, "service dependency graph")
+	}
 
 	c.mu.RLock()
 	p := c.service
@@ -355,6 +401,9 @@ func (c *collectionPipeline) CronJobs(ctx context.Context, scope inventory.Scope
 
 	if !scope.IsLocal(c.identity.NodeID) {
 		return nil, inventory.ErrRemoteUnavailable(op, scope.NodeID, "scheduled jobs")
+	}
+	if !c.cfg.Collection.Enabled {
+		return nil, inventory.ErrLocalCollectionDisabled(op, c.identity.NodeID, "scheduled jobs")
 	}
 
 	c.mu.RLock()
@@ -374,6 +423,9 @@ func (c *collectionPipeline) Ports(ctx context.Context, scope inventory.Scope) (
 	if !scope.IsLocal(c.identity.NodeID) {
 		return nil, inventory.ErrRemoteUnavailable(op, scope.NodeID, "listening ports")
 	}
+	if !c.cfg.Collection.Enabled {
+		return nil, inventory.ErrLocalCollectionDisabled(op, c.identity.NodeID, "listening ports")
+	}
 
 	c.mu.RLock()
 	p := c.ports
@@ -392,6 +444,9 @@ func (c *collectionPipeline) Mounts(ctx context.Context, scope inventory.Scope) 
 
 	if !scope.IsLocal(c.identity.NodeID) {
 		return nil, inventory.ErrRemoteUnavailable(op, scope.NodeID, "filesystem inventory")
+	}
+	if !c.cfg.Collection.Enabled {
+		return nil, inventory.ErrLocalCollectionDisabled(op, c.identity.NodeID, "filesystem inventory")
 	}
 
 	c.mu.RLock()

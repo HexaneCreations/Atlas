@@ -311,6 +311,10 @@ type EventBus struct {
 
 // Collection configures the collector scheduler.
 type Collection struct {
+	// Enabled runs the server's own collectors against the host it runs on.
+	// Set false once an atlas-agent covers that host: the server then keeps
+	// ingesting from agents but no longer reports itself as a second node.
+	Enabled bool `yaml:"enabled" json:"enabled" env:"ENABLED"`
 	// DefaultInterval is used by collectors that do not specify their own.
 	DefaultInterval time.Duration `yaml:"default_interval" json:"default_interval" env:"DEFAULT_INTERVAL"`
 	// Timeout bounds a single collection run. A collector that hangs on a
@@ -384,6 +388,7 @@ func Default() Config {
 		Logging:  log.DefaultConfig(),
 		EventBus: EventBus{BufferSize: 256},
 		Collection: Collection{
+			Enabled:               true,
 			DefaultInterval:       15 * time.Second,
 			Timeout:               10 * time.Second,
 			MaxConcurrent:         8,

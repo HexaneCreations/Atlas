@@ -15,11 +15,14 @@ import (
 // failing will eventually report a host as healthy because nothing has
 // observed it for an hour. This endpoint is what makes that visible.
 type CollectorsResponse struct {
-	NodeID     string                      `json:"node_id"`
-	Plugins    []plugin.State              `json:"plugins"`
-	Collectors []scheduler.CollectorHealth `json:"collectors"`
-	Scheduler  scheduler.Stats             `json:"scheduler"`
-	Ingest     metric.Stats                `json:"ingest"`
+	NodeID string `json:"node_id"`
+	// CollectionEnabled is collection.enabled. False means this server reads
+	// nothing on its own host and NodeID is not a node to default to.
+	CollectionEnabled bool                        `json:"collection_enabled"`
+	Plugins           []plugin.State              `json:"plugins"`
+	Collectors        []scheduler.CollectorHealth `json:"collectors"`
+	Scheduler         scheduler.Stats             `json:"scheduler"`
+	Ingest            metric.Stats                `json:"ingest"`
 }
 
 // ListCollectors reports plugin activation and per-collector health.
@@ -41,11 +44,12 @@ func (h *Handler) ListCollectors(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	httpx.JSON(w, r, http.StatusOK, CollectorsResponse{
-		NodeID:     h.deps.Collection.Identity().NodeID,
-		Plugins:    plugins,
-		Collectors: collectors,
-		Scheduler:  h.deps.Collection.SchedulerStats(),
-		Ingest:     h.deps.Collection.IngestStats(),
+		NodeID:            h.deps.Collection.Identity().NodeID,
+		CollectionEnabled: h.deps.Collection.LocalCollectionEnabled(),
+		Plugins:           plugins,
+		Collectors:        collectors,
+		Scheduler:         h.deps.Collection.SchedulerStats(),
+		Ingest:            h.deps.Collection.IngestStats(),
 	})
 	return nil
 }

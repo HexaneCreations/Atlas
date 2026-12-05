@@ -423,7 +423,13 @@ function CollectorTable({ query }: { query: ReturnType<typeof useCollectors> }) 
         isEmpty={collectors.length === 0}
         onRetry={() => void query.refetch()}
         rows={3}
-        empty={{
+        empty={query.data?.collection_enabled === false ? {
+          kind: "unavailable",
+          art: errorArt.offline,
+          title: "Local collection is disabled",
+          description:
+            "This server does not collect from its own host (collection.enabled is false). Every node is reported by its atlas-agent.",
+        } : {
           kind: "unavailable",
           art: errorArt.offline,
           title: "No collectors are registered",

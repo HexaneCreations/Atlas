@@ -102,3 +102,40 @@ func TestInventoryMethodsAcceptLocalScopes(t *testing.T) {
 		}
 	}
 }
+
+// With collection.enabled=false the pipeline never reads its own host, even
+// if a caller reaches it without going through the API's guard.
+func TestInventoryMethodsRefuseLocalScopeWhenCollectionDisabled(t *testing.T) {
+	t.Parallel()
+
+	p := newTestPipeline(t)
+	cfg := *p.cfg
+	cfg.Collection.Enabled = false
+	p.cfg = &cfg
+	ctx := context.Background()
+
+	if p.LocalCollectionEnabled() {
+		t.Fatal("LocalCollectionEnabled() = true with collection.enabled=false")
+	}
+	for _, scope := range []inventory.Scope{inventory.Local, {NodeID: testNodeID}} {
+		calls := map[string]func() error{
+			"Processes":    func() error { _, err := p.Processes(ctx, scope); return err },
+			"Services":     func() error { _, err := p.Services(ctx, scope); return err },
+			"CronJobs":     func() error { _, err := p.CronJobs(ctx, scope); return err },
+			"Ports":        func() error { _, err := p.Ports(ctx, scope); return err },
+			"Mounts":       func() error { _, err := p.Mounts(ctx, scope); return err },
+			"ServiceGraph": func() error { _, err := p.ServiceGraph(ctx, scope); return err },
+		}
+		for name, call := range calls {
+			err := call()
+			var apiErr *errs.Error
+			if !errs.As(err, &apiErr) || apiErr.Code != errs.CodeFailedPrecondition ||
+				apiErr.Details["reason"] != "local_collection_disabled" {
+				t.Errorf("%s(%+v) = %v, want failed_precondition local_collection_disabled", name, scope, err)
+			}
+		}
+	}
+	if len(p.CollectorHealth()) != 0 || len(p.PluginStates()) != 0 {
+		t.Error("a disabled pipeline reports collectors or plugins")
+	}
+}

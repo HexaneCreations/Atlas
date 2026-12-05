@@ -259,12 +259,20 @@ export function selectPrimaryNodeID(
   visibleNodes: { node_id: string; archived_at?: string | null }[],
   collectorNodeID: string | undefined,
   explicitlySelected: string | null,
+  localCollectionEnabled = true,
 ): string | undefined {
   if (explicitlySelected) return explicitlySelected;
   // An archived node is never the default. If every visible node is
   // archived, fall back to them rather than to nothing.
   const active = activeNodes(visibleNodes);
   if (active.length > 0) visibleNodes = active;
+
+  // With local collection off, the server's own node id names a host nothing
+  // reports for: never prefer it, and skip it unless it is all there is.
+  if (!localCollectionEnabled) {
+    const others = visibleNodes.filter((n) => n.node_id !== collectorNodeID);
+    return (others[0] ?? visibleNodes[0])?.node_id;
+  }
 
   // The collectors endpoint reports the node this Atlas instance is actually
   // collecting for — stable across the reporting-order churn `nodes[0]`
@@ -282,7 +290,12 @@ export function usePrimaryNodeID(): string | undefined {
   const selected = useSelectedNodeID();
   const collectors = useCollectors();
   const nodes = useNodes();
-  return selectPrimaryNodeID(nodes.data?.nodes ?? [], collectors.data?.node_id, selected);
+  return selectPrimaryNodeID(
+    nodes.data?.nodes ?? [],
+    collectors.data?.node_id,
+    selected,
+    collectors.data?.collection_enabled ?? true,
+  );
 }
 
 /**

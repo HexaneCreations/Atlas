@@ -547,6 +547,7 @@ jobs:
             ATLAS_FLEET_LIBP2P_ADVERTISED_ADDR=${{ secrets.FLEET_LIBP2P_ADVERTISED_ADDR }}
             ATLAS_PUBLIC_HOSTNAME=${{ vars.ATLAS_PUBLIC_HOSTNAME }}
             ATLAS_NODE_ID=${{ vars.ATLAS_NODE_ID }}
+            ATLAS_COLLECTION_ENABLED=${{ vars.ATLAS_COLLECTION_ENABLED }}
             ENVEOF
 
             # The one credential this workflow writes to disk; .env.prod's

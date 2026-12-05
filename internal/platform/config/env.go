@@ -120,6 +120,11 @@ func setValue(v reflect.Value, raw string) error {
 	case reflect.String:
 		v.SetString(raw)
 	case reflect.Bool:
+		// An empty value keeps the default: an env file written from an
+		// unset CI variable produces NAME= and must not flip a switch.
+		if strings.TrimSpace(raw) == "" {
+			return nil
+		}
 		b, err := strconv.ParseBool(strings.TrimSpace(raw))
 		if err != nil {
 			return fmt.Errorf("invalid boolean %q (want true or false)", raw)

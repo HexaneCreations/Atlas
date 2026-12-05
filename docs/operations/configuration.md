@@ -129,6 +129,7 @@ Phase 1.
 
 | Key | Environment variable | Default | Notes |
 | --- | --- | --- | --- |
+| `enabled` | `ATLAS_COLLECTION_ENABLED` | `true` | Collect from the host the server runs on. Set `false` once an atlas-agent covers that host: no plugins, scheduler or local event writer start, the server's own node stops reporting, and inventory or log requests for it return `412 failed_precondition` with `reason: local_collection_disabled`. Agent ingest is unaffected. See the runbook [Retire the server's local node](runbooks/README.md#retire-the-servers-local-node). |
 | `default_interval` | `ATLAS_COLLECTION_DEFAULT_INTERVAL` | `15s` | Used by collectors that do not specify their own. |
 | `timeout` | `ATLAS_COLLECTION_TIMEOUT` | `10s` | Bounds one run. Must not exceed `default_interval`, or runs would overlap indefinitely. |
 | `max_concurrent` | `ATLAS_COLLECTION_MAX_CONCURRENT` | `8` | Caps simultaneous collectors, bounding Atlas's own footprint on a loaded host. |

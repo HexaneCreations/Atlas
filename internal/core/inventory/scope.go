@@ -58,3 +58,17 @@ func ErrRemoteUnavailable(op, nodeID, subject string) error {
 		WithDetail("node", nodeID).
 		WithDetail("reason", "remote inventory requires an agent on that host")
 }
+
+// ErrLocalCollectionDisabled reports that a scope names the host Atlas runs
+// on while collection.enabled is false. Nothing on this server reads that
+// host any more, so the request is refused rather than answered from a local
+// read or an old snapshot; an atlas-agent on the host reports it as its own
+// node.
+func ErrLocalCollectionDisabled(op, nodeID, subject string) error {
+	return errs.New(errs.CodeFailedPrecondition,
+		"local collection is disabled on this server").
+		WithOp(op).
+		WithDetail("subject", subject).
+		WithDetail("node", nodeID).
+		WithDetail("reason", "local_collection_disabled")
+}

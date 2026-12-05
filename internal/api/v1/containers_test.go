@@ -419,14 +419,19 @@ type fakeCollection struct {
 	serviceGraph  *service.Graph
 	activePlugins []string
 	docker        docker.Client
+	// localDisabled simulates collection.enabled=false.
+	localDisabled bool
+	localID       string
 }
+
+func (f fakeCollection) LocalCollectionEnabled() bool { return !f.localDisabled }
 
 func (f fakeCollection) Repository() *metric.Repository               { return nil }
 func (f fakeCollection) CollectorHealth() []scheduler.CollectorHealth { return nil }
 func (f fakeCollection) PluginStates() []plugin.State                 { return nil }
 func (f fakeCollection) SchedulerStats() scheduler.Stats              { return scheduler.Stats{} }
 func (f fakeCollection) IngestStats() metric.Stats                    { return metric.Stats{} }
-func (f fakeCollection) Identity() hostid.Identity                    { return hostid.Identity{} }
+func (f fakeCollection) Identity() hostid.Identity                    { return hostid.Identity{NodeID: f.localID} }
 func (f fakeCollection) DockerClient() docker.Client                  { return f.docker }
 func (f fakeCollection) PluginActive(id string) bool {
 	if slices.Contains(f.activePlugins, id) {

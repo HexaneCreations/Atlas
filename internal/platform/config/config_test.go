@@ -481,3 +481,32 @@ func TestSecretIndirectionStillWorksForOtherSettings(t *testing.T) {
 		t.Errorf("Password = %q, want s3cret", cfg.Database.Password)
 	}
 }
+
+func TestCollectionEnabledDefaultsOnAndBindsFromEnvironment(t *testing.T) {
+	t.Parallel()
+
+	if !config.Default().Collection.Enabled {
+		t.Fatal("collection.enabled must default to true")
+	}
+	cfg, err := config.Load(config.Options{Lookup: env(map[string]string{"ATLAS_COLLECTION_ENABLED": "false"})})
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Collection.Enabled {
+		t.Error("ATLAS_COLLECTION_ENABLED=false did not disable collection")
+	}
+}
+
+func TestCollectionEnabledTreatsAnEmptyValueAsUnset(t *testing.T) {
+	t.Parallel()
+
+	for _, raw := range []string{"", "  "} {
+		cfg, err := config.Load(config.Options{Lookup: env(map[string]string{"ATLAS_COLLECTION_ENABLED": raw})})
+		if err != nil {
+			t.Fatalf("Load(ATLAS_COLLECTION_ENABLED=%q) error = %v", raw, err)
+		}
+		if !cfg.Collection.Enabled {
+			t.Errorf("ATLAS_COLLECTION_ENABLED=%q disabled collection; only an explicit false may", raw)
+		}
+	}
+}

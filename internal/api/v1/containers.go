@@ -194,7 +194,11 @@ func (h *Handler) ListContainers(w http.ResponseWriter, r *http.Request) error {
 		meta       inventory.Meta
 	)
 
-	if h.deps.Collection != nil && scope.IsLocal(h.deps.Collection.Identity().NodeID) {
+	local, err := h.localScope(scope, "v1.Handler.ListContainers", string(inventory.SubjectContainers))
+	if err != nil {
+		return err
+	}
+	if local {
 		client, cerr := h.dockerClient(scope)
 		switch {
 		case cerr == nil:
@@ -555,7 +559,10 @@ func (h *Handler) ContainerLogsFollow(w http.ResponseWriter, r *http.Request) er
 	// one, so the Agent resolves (or rejects) the id itself, as the first
 	// thing that can go wrong in the stream — see containerLogSource.
 	var client docker.Client
-	isLocal := h.deps.Collection != nil && scope.IsLocal(h.deps.Collection.Identity().NodeID)
+	isLocal, err := h.localScope(scope, op, "container logs")
+	if err != nil {
+		return err
+	}
 	if isLocal {
 		var err error
 		client, err = h.dockerClient(scope)
@@ -724,6 +731,9 @@ func (h *Handler) dockerClient(scope inventory.Scope) (docker.Client, error) {
 	}
 	if !scope.IsLocal(h.deps.Collection.Identity().NodeID) {
 		return nil, inventory.ErrRemoteUnavailable(op, scope.NodeID, "container inventory")
+	}
+	if _, err := h.localScope(scope, op, "container inventory"); err != nil {
+		return nil, err
 	}
 	client := h.deps.Collection.DockerClient()
 	if client == nil {

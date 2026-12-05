@@ -45,6 +45,13 @@ import (
 // returned multiaddr is then the circuit address through the relay.
 func bootLibP2PFleetServer(t *testing.T, relayAddr string) (*app.App, string) {
 	t.Helper()
+	return bootLibP2PFleetServerWith(t, relayAddr, nil)
+}
+
+// bootLibP2PFleetServerWith is [bootLibP2PFleetServer] with a hook to adjust
+// the configuration before the instance is built.
+func bootLibP2PFleetServerWith(t *testing.T, relayAddr string, adjust func(*config.Config)) (*app.App, string) {
+	t.Helper()
 
 	dsn := os.Getenv(testDatabaseURLEnv)
 	if dsn == "" {
@@ -72,6 +79,9 @@ func bootLibP2PFleetServer(t *testing.T, relayAddr string) (*app.App, string) {
 	cfg.Fleet.LibP2PEnabled = true
 	cfg.Fleet.LibP2PListenAddrs = []string{"/ip4/127.0.0.1/tcp/0"}
 	cfg.Fleet.LibP2PRelayAddr = relayAddr
+	if adjust != nil {
+		adjust(&cfg)
+	}
 
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("test configuration is invalid: %v", err)
