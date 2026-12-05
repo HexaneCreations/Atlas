@@ -85,14 +85,34 @@ func localTimezone() string {
 	return zone
 }
 
+// fqdnLookupTimeout bounds the FQDN lookup. Host() runs during plugin
+// Detect at startup, and some resolvers block far longer than any caller
+// will wait; a missing FQDN is harmless, a stalled startup is not.
+const fqdnLookupTimeout = 2 * time.Second
+
+type cnameResolver interface {
+	LookupCNAME(ctx context.Context, host string) (string, error)
+}
+
+// fqdnResolver is the resolver resolveFQDN uses. PreferGo keeps the lookup
+// on Go's own resolver, which honours context cancellation; the cgo path can
+// keep a thread blocked in getaddrinfo after the deadline.
+var fqdnResolver cnameResolver = &stdnet.Resolver{PreferGo: true}
+
 // resolveFQDN asks the host's resolver for the canonical name behind
 // hostname. A host with no resolvable domain is normal, not an error, so
-// anything unresolved yields "".
+// anything unresolved within fqdnLookupTimeout yields "" and the plain
+// hostname stands alone.
 func resolveFQDN(ctx context.Context, hostname string) string {
+	return lookupFQDN(ctx, fqdnResolver, fqdnLookupTimeout, hostname)
+}
+
+func lookupFQDN(ctx context.Context, resolver cnameResolver, timeout time.Duration, hostname string) string {
 	if hostname == "" {
 		return ""
 	}
-	var resolver stdnet.Resolver
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	cname, err := resolver.LookupCNAME(ctx, hostname)
 	if err != nil {
 		return ""
