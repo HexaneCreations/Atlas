@@ -1041,6 +1041,56 @@ export interface NodeAlertRule {
   /** The effective value. */
   enabled: boolean;
   source: AlertRuleSource;
+  /** Memory and disk usage only: effective thresholds and where each comes from. */
+  thresholds?: RuleThresholds;
+}
+
+/** "node": custom on this node; "global": inherited from the default rule. */
+export type ThresholdSource = "node" | "global";
+
+export interface RuleThresholds {
+  warn_threshold: number;
+  crit_threshold: number;
+  for_seconds: number;
+  /** Recovery margin; the warning level must stay above it. */
+  hysteresis: number;
+  warn_source: ThresholdSource;
+  crit_source: ThresholdSource;
+  for_source: ThresholdSource;
+}
+
+/** PUT /nodes/{id}/alert-rules/{key} with thresholds: null inherits. */
+export interface NodeThresholdsBody {
+  warn_threshold: number | null;
+  crit_threshold: number | null;
+  for_seconds: number | null;
+}
+
+/** The global default for one rule. */
+export interface GlobalAlertRule {
+  key: string;
+  title: string;
+  enabled: boolean;
+  warn_threshold: number | null;
+  crit_threshold: number | null;
+  for_seconds: number;
+  hysteresis: number;
+  /** True for memory and disk usage: their thresholds can be edited. */
+  editable: boolean;
+  updated_at: string;
+  updated_by: string;
+}
+
+/** GET /api/v1/notifications/rules. */
+export interface ListGlobalAlertRulesResponse {
+  rules: GlobalAlertRule[];
+}
+
+/** PUT /api/v1/notifications/rules/{key}. */
+export interface GlobalThresholdsBody {
+  warn_threshold: number;
+  crit_threshold: number;
+  for_seconds: number;
 }
 
 /** GET /api/v1/nodes/{id}/alert-rules. */

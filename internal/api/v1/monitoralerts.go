@@ -106,7 +106,7 @@ func (h *Handler) SetMonitorAlertRule(w http.ResponseWriter, r *http.Request) er
 	if err != nil {
 		return err
 	}
-	var req SetNodeAlertRuleRequest
+	var req SetMonitorAlertRuleRequest
 	if err = decodeStrict(r, &req); err != nil {
 		return err
 	}

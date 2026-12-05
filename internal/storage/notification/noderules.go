@@ -2,6 +2,7 @@ package notification
 
 import (
 	"context"
+	"errors"
 
 	corenotification "github.com/hexane/atlas/internal/core/notification"
 	"github.com/hexane/atlas/internal/platform/errs"
@@ -63,15 +64,21 @@ func (r *Repository) ClearNodeRuleEnabled(
 			string(trigger), nodeID, updatedBy); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `
-			DELETE FROM notification_rules
-			WHERE trigger = $1 AND node_id = $2
-			  AND enabled IS NULL AND warn_threshold IS NULL AND crit_threshold IS NULL
-			  AND for_seconds IS NULL AND recovery_seconds IS NULL AND hysteresis IS NULL
-			  AND cooldown_seconds IS NULL AND send_recovery IS NULL AND subject_excludes IS NULL`,
-			string(trigger), nodeID)
-		return err
+		return deleteEmptyNodeOverride(ctx, tx, nodeID, trigger)
 	})
+}
+
+// deleteEmptyNodeOverride removes nodeID's override row for trigger once
+// every field in it inherits.
+func deleteEmptyNodeOverride(ctx context.Context, exec execer, nodeID string, trigger corenotification.Trigger) error {
+	_, err := exec.Exec(ctx, `
+		DELETE FROM notification_rules
+		WHERE trigger = $1 AND node_id = $2
+		  AND enabled IS NULL AND warn_threshold IS NULL AND crit_threshold IS NULL
+		  AND for_seconds IS NULL AND recovery_seconds IS NULL AND hysteresis IS NULL
+		  AND cooldown_seconds IS NULL AND send_recovery IS NULL AND subject_excludes IS NULL`,
+		string(trigger), nodeID)
+	return err
 }
 
 // changeNodeRule runs write under the trigger's exclusive lock, then, if the
@@ -97,6 +104,10 @@ func (r *Repository) changeNodeRule(
 		return corenotification.NodeRule{}, err
 	}
 	if err := write(tx); err != nil {
+		var coded *errs.Error
+		if errors.As(err, &coded) {
+			return corenotification.NodeRule{}, err
+		}
 		if pgCode(err) == "23503" {
 			return corenotification.NodeRule{}, errs.New(errs.CodeNotFound, "node not found").WithOp(op).WithDetail("node_id", nodeID)
 		}

@@ -119,6 +119,9 @@ type NodeRule struct {
 	Override *bool
 	Enabled  bool
 	Source   EnabledSource
+	// Thresholds are the effective warn, crit and for values of a percent
+	// rule; nil for every other rule.
+	Thresholds *EffectiveThresholds
 }
 
 // SubjectRule is a [NodeRule] whose subject may be either kind.
@@ -157,15 +160,19 @@ func subjectRules(specs []RuleSpec, kind SubjectKind, scope string) []NodeRule {
 			continue
 		}
 		r := NodeRule{CatalogEntry: entry}
-		for _, s := range specs {
+		var global, override *RuleSpec
+		for i, s := range specs {
 			if s.Trigger != entry.Key {
 				continue
 			}
 			if s.IsGlobal() {
-				r.GlobalEnabled = s.Enabled
+				r.GlobalEnabled, global = s.Enabled, &specs[i]
 			} else if s.scope() == scope {
-				r.Override = s.Enabled
+				r.Override, override = s.Enabled, &specs[i]
 			}
+		}
+		if entry.Key.UsesThresholds() {
+			r.Thresholds = effectiveThresholds(global, override)
 		}
 		r.Enabled, r.Source = ResolveEnabled(entry, r.GlobalEnabled, r.Override)
 		if r.Source == SourceNode && kind == SubjectMonitor {

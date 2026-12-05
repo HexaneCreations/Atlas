@@ -1,11 +1,14 @@
+import type { ReactNode } from "react";
 import { RotateCcw } from "lucide-react";
-import { useNodeAlertRules, useSetNodeAlertRule } from "../../api/queries";
+import { useNodeAlertRules, useSetNodeAlertRule, useSetNodeAlertRuleThresholds } from "../../api/queries";
 import type { NodeAlertRule } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { Badge } from "../../components/Badge";
 import { Button } from "../../components/Button";
+import { ThresholdEditor } from "../../components/ThresholdEditor";
 import { messageFor } from "../../lib/apiMessage";
 import { globalNote, groupByArea, isCustomised } from "../../lib/alertRules";
+import { nodeThresholdsBody, valuesFromRule } from "../../lib/alertThresholds";
 
 /** Which alert rules are active on one node. Nothing without
  *  can_manage_notifications; the server checks it on every call. */
@@ -27,6 +30,28 @@ function AlertRulesPanel({ nodeID }: { nodeID: string }) {
       pendingKey={change.isPending ? change.variables.ruleKey : null}
       error={change.error ? messageFor(change.error) : null}
       onChange={(ruleKey, override) => { change.mutate({ ruleKey, override }); }}
+      renderExtra={(rule) => <NodeThresholds nodeID={nodeID} rule={rule} />}
+    />
+  );
+}
+
+/** A memory or disk rule's thresholds on one node, with edit and reset. */
+function NodeThresholds({ nodeID, rule }: { nodeID: string; rule: NodeAlertRule }) {
+  const save = useSetNodeAlertRuleThresholds(nodeID);
+  const t = rule.thresholds;
+  if (!t) return null;
+  const mine = save.variables?.ruleKey === rule.key;
+  return (
+    <ThresholdEditor
+      ruleKey={rule.key}
+      values={valuesFromRule(t)}
+      sources={{ warn: t.warn_source, crit: t.crit_source, forSeconds: t.for_source }}
+      pending={save.isPending && mine}
+      error={save.error && mine ? messageFor(save.error) : null}
+      onSave={(values, done) => {
+        save.mutate({ ruleKey: rule.key, body: nodeThresholdsBody(values, t) }, { onSuccess: done });
+      }}
+      onReset={() => { save.mutate({ ruleKey: rule.key, body: null }); }}
     />
   );
 }
@@ -37,6 +62,7 @@ export function AlertRulesView({
   error,
   onChange,
   subject = "node",
+  renderExtra,
 }: {
   rules: NodeAlertRule[];
   pendingKey: string | null;
@@ -45,6 +71,8 @@ export function AlertRulesView({
   onChange: (ruleKey: string, override: boolean | null) => void;
   /** What the rules are shown for, in the notes: "node" or "website". */
   subject?: string;
+  /** Extra controls under a rule, such as its thresholds. */
+  renderExtra?: (rule: NodeAlertRule) => ReactNode;
 }) {
   return (
     <section aria-label="Alert rules" className="space-y-4">
@@ -53,7 +81,9 @@ export function AlertRulesView({
           <h3 className="mb-2 text-xs font-semibold tracking-wide text-text-muted uppercase">{group.label}</h3>
           <ul className="space-y-2">
             {group.rules.map((rule) => (
-              <AlertRuleRow key={rule.key} rule={rule} subject={subject} busy={pendingKey === rule.key} onChange={onChange} />
+              <AlertRuleRow key={rule.key} rule={rule} subject={subject} busy={pendingKey === rule.key} onChange={onChange}>
+                {renderExtra?.(rule)}
+              </AlertRuleRow>
             ))}
           </ul>
         </div>
@@ -68,11 +98,13 @@ function AlertRuleRow({
   subject,
   busy,
   onChange,
+  children,
 }: {
   rule: NodeAlertRule;
   subject: string;
   busy: boolean;
   onChange: (ruleKey: string, override: boolean | null) => void;
+  children?: ReactNode;
 }) {
   const customised = isCustomised(rule);
   const note = globalNote(rule, subject);
@@ -111,6 +143,7 @@ function AlertRuleRow({
           </Button>
         </div>
       </div>
+      {children}
     </li>
   );
 }

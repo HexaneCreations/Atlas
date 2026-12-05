@@ -58,6 +58,10 @@ import {
   fetchNodeAlertRules,
   resetNodeAlertRule,
   setNodeAlertRule,
+  resetNodeAlertRuleThresholds,
+  setNodeAlertRuleThresholds,
+  fetchGlobalAlertRules,
+  setGlobalAlertRule,
   updateNotificationChannel,
 } from "./client";
 import { emptyArray } from "./empty";
@@ -68,6 +72,8 @@ import type {
   ListMonitorAlertRulesResponse,
   ListNodeAlertRulesResponse,
   NodeAlertRule,
+  NodeThresholdsBody,
+  GlobalThresholdsBody,
   PutUserAccessRequest,
   UserAccessResponse,
   CollectorsResponse,
@@ -955,6 +961,51 @@ function alertRuleMutation<T extends { rules: NodeAlertRule[] }>(
 export function useSetNodeAlertRule(nodeID: string) {
   const queryClient = useQueryClient();
   return useMutation(nodeAlertRuleMutation(queryClient, nodeID));
+}
+
+export const globalAlertRuleKeys = {
+  all: ["global-alert-rules"] as const,
+};
+
+/** Saves (body) or resets (null) a memory or disk rule's thresholds on a node. */
+export function nodeThresholdsMutation(queryClient: QueryClient, nodeID: string) {
+  return {
+    mutationFn: async ({ ruleKey, body }: { ruleKey: string; body: NodeThresholdsBody | null }) => {
+      if (body === null) await resetNodeAlertRuleThresholds(nodeID, ruleKey);
+      else await setNodeAlertRuleThresholds(nodeID, ruleKey, body);
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: nodeAlertRuleKeys.node(nodeID) }),
+  };
+}
+
+export function useSetNodeAlertRuleThresholds(nodeID: string) {
+  const queryClient = useQueryClient();
+  return useMutation(nodeThresholdsMutation(queryClient, nodeID));
+}
+
+/** Every trigger's global default rule. */
+export function useGlobalAlertRules() {
+  return useQuery({
+    queryKey: globalAlertRuleKeys.all,
+    queryFn: ({ signal }) => fetchGlobalAlertRules(signal),
+  });
+}
+
+/** Saves a memory or disk default. Node lists are refreshed too: their
+ *  inherited values come from it. */
+export function globalThresholdsMutation(queryClient: QueryClient) {
+  return {
+    mutationFn: ({ ruleKey, body }: { ruleKey: string; body: GlobalThresholdsBody }) => setGlobalAlertRule(ruleKey, body),
+    onSettled: async () => {
+      await queryClient.invalidateQueries({ queryKey: globalAlertRuleKeys.all });
+      await queryClient.invalidateQueries({ queryKey: ["node-alert-rules"] });
+    },
+  };
+}
+
+export function useSetGlobalAlertRule() {
+  const queryClient = useQueryClient();
+  return useMutation(globalThresholdsMutation(queryClient));
 }
 
 // ------------------------------------------------- Fleet: install codes ----

@@ -76,4 +76,18 @@ describe("AlertRulesView", () => {
     const { switches } = view(RULES, "disk_pct");
     expect(switches.map((s) => s.props.disabled)).toEqual([false, true, false]);
   });
+
+  it("renders a rule's extra controls, such as thresholds, under that rule only", () => {
+    const html = renderToStaticMarkup(
+      <AlertRulesView
+        rules={RULES}
+        pendingKey={null}
+        error={null}
+        onChange={vi.fn()}
+        renderExtra={(r) => (r.key === "disk_pct" ? <p>thresholds for {r.key}</p> : null)}
+      />,
+    );
+    expect(html.match(/thresholds for/g)).toHaveLength(1);
+    expect(html.indexOf("thresholds for disk_pct")).toBeGreaterThan(html.indexOf("Disk usage"));
+  });
 });

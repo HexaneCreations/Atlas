@@ -32,6 +32,10 @@ import type {
   MuteNodeRequest,
   NodeAlertRule,
   NodeAlertsResponse,
+  NodeThresholdsBody,
+  GlobalAlertRule,
+  GlobalThresholdsBody,
+  ListGlobalAlertRulesResponse,
   NotificationChannel,
   NotificationChannelRequest,
   PutUserAccessRequest,
@@ -494,6 +498,34 @@ export async function setNodeAlertRule(nodeID: string, key: string, enabled: boo
 
 export async function resetNodeAlertRule(nodeID: string, key: string): Promise<void> {
   await request(`${alertRulesPath(nodeID)}/${encodeURIComponent(key)}`, { method: "DELETE" });
+}
+
+/** Replaces a memory or disk rule's custom thresholds on a node; null fields inherit. */
+export async function setNodeAlertRuleThresholds(nodeID: string, key: string, body: NodeThresholdsBody): Promise<NodeAlertRule> {
+  const response = await request(`${alertRulesPath(nodeID)}/${encodeURIComponent(key)}`, {
+    method: "PUT",
+    headers: JSON_HEADERS,
+    body: JSON.stringify(body),
+  });
+  return (await response.json()) as NodeAlertRule;
+}
+
+/** Makes a rule's thresholds on a node inherit the default again. */
+export async function resetNodeAlertRuleThresholds(nodeID: string, key: string): Promise<void> {
+  await request(`${alertRulesPath(nodeID)}/${encodeURIComponent(key)}?part=thresholds`, { method: "DELETE" });
+}
+
+export async function fetchGlobalAlertRules(signal?: AbortSignal): Promise<ListGlobalAlertRulesResponse> {
+  return apiGet<ListGlobalAlertRulesResponse>("/notifications/rules", signal ? { signal } : {});
+}
+
+export async function setGlobalAlertRule(key: string, body: GlobalThresholdsBody): Promise<GlobalAlertRule> {
+  const response = await request(`/notifications/rules/${encodeURIComponent(key)}`, {
+    method: "PUT",
+    headers: JSON_HEADERS,
+    body: JSON.stringify(body),
+  });
+  return (await response.json()) as GlobalAlertRule;
 }
 
 // ------------------------------------------------------ Website monitors ----

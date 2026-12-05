@@ -246,6 +246,25 @@ func (l lazyNotificationStore) ClearNodeRuleEnabled(
 ) (corenotification.NodeRule, error) {
 	return l.repo().ClearNodeRuleEnabled(ctx, nodeID, trigger, updatedBy)
 }
+func (l lazyNotificationStore) SetNodeRuleThresholds(
+	ctx context.Context, nodeID string, trigger corenotification.Trigger,
+	enabled *bool, t corenotification.ThresholdOverride, updatedBy string,
+) (corenotification.NodeRule, error) {
+	return l.repo().SetNodeRuleThresholds(ctx, nodeID, trigger, enabled, t, updatedBy)
+}
+func (l lazyNotificationStore) ClearNodeRuleThresholds(
+	ctx context.Context, nodeID string, trigger corenotification.Trigger, updatedBy string,
+) (corenotification.NodeRule, error) {
+	return l.repo().ClearNodeRuleThresholds(ctx, nodeID, trigger, updatedBy)
+}
+func (l lazyNotificationStore) ListGlobalRules(ctx context.Context) ([]corenotification.RuleSpec, error) {
+	return l.repo().ListGlobalRules(ctx)
+}
+func (l lazyNotificationStore) SetGlobalThresholds(
+	ctx context.Context, trigger corenotification.Trigger, t corenotification.Thresholds, updatedBy string,
+) (corenotification.RuleSpec, error) {
+	return l.repo().SetGlobalThresholds(ctx, trigger, t, updatedBy)
+}
 func (l lazyNotificationStore) UnarchiveNode(ctx context.Context, nodeID string) error {
 	return l.repo().UnarchiveNode(ctx, nodeID)
 }

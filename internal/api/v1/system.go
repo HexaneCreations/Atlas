@@ -133,6 +133,9 @@ type Deps struct {
 	// NodeAlertRules enables and disables alert rules per node. Nil makes
 	// its endpoints answer 503.
 	NodeAlertRules NodeAlertRuleStore
+	// GlobalAlertRules reads the global rules and edits the percent rules'
+	// default thresholds. Nil makes its endpoints answer 503.
+	GlobalAlertRules GlobalAlertRuleStore
 	// Monitors stores website monitors; nil makes their endpoints answer
 	// 503. MonitorProbe reports the prober's connectivity and may be nil.
 	// MonitorAllowPrivateTargets is monitoring.allow_private_targets.
@@ -447,6 +450,8 @@ func (h *Handler) Mount(mux Registrar) {
 	mux.Handle("POST "+Prefix+"/notifications/channels/test", httpx.Handler(h.TestNotificationDraft))
 	mux.Handle("POST "+Prefix+"/notifications/channels/{channelID}/test", httpx.Handler(h.TestNotificationChannel))
 	mux.Handle("GET "+Prefix+"/notifications/deliveries", httpx.Handler(h.ListNotificationDeliveries))
+	mux.Handle("GET "+Prefix+"/notifications/rules", httpx.Handler(h.ListGlobalAlertRules))
+	mux.Handle("PUT "+Prefix+"/notifications/rules/{ruleKey}", httpx.Handler(h.SetGlobalAlertRule))
 
 	mux.Handle("GET "+Prefix+"/containers", httpx.Handler(h.ListContainers))
 	mux.Handle("GET "+Prefix+"/containers/{containerID}", httpx.Handler(h.GetContainer))

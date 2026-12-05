@@ -16,10 +16,24 @@ import (
 
 // fakeNodeAlertRules is an in-memory [v1.NodeAlertRuleStore] knowing node-1.
 type fakeNodeAlertRules struct {
-	mu        sync.Mutex
-	overrides map[notification.Trigger]bool
-	calls     int
-	actors    []string
+	mu         sync.Mutex
+	overrides  map[notification.Trigger]bool
+	thresholds map[notification.Trigger]notification.ThresholdOverride
+	calls      int
+	actors     []string
+}
+
+// fakeGlobalSpec is the seeded global rule: thresholds 85/95, for 300s and
+// hysteresis 5 on the percent rules.
+func fakeGlobalSpec(key notification.Trigger) notification.RuleSpec {
+	yes, zero, five, forS := true, 0, 5.0, 300
+	spec := notification.RuleSpec{Trigger: key, Enabled: &yes, ForSeconds: &forS, RecoverySeconds: &zero,
+		Hysteresis: &five, CooldownSeconds: &zero, SendRecovery: &yes, SubjectExcludes: []string{}}
+	if key.UsesThresholds() {
+		warn, crit := 85.0, 95.0
+		spec.WarnThreshold, spec.CritThreshold = &warn, &crit
+	}
+	return spec
 }
 
 func (f *fakeNodeAlertRules) rules(nodeID string) ([]notification.NodeRule, error) {
@@ -27,15 +41,27 @@ func (f *fakeNodeAlertRules) rules(nodeID string) ([]notification.NodeRule, erro
 	if nodeID != "node-1" {
 		return nil, errs.New(errs.CodeNotFound, "node not found")
 	}
-	yes := true
+	return notification.NodeRules(f.specs(nodeID), nodeID), nil
+}
+
+func (f *fakeNodeAlertRules) specs(nodeID string) []notification.RuleSpec {
 	var specs []notification.RuleSpec
 	for _, e := range notification.Catalog {
-		specs = append(specs, notification.RuleSpec{Trigger: e.Key, Enabled: &yes})
+		specs = append(specs, fakeGlobalSpec(e.Key))
 	}
-	for k, v := range f.overrides {
-		specs = append(specs, notification.RuleSpec{Trigger: k, NodeID: nodeID, Enabled: &v})
+	for _, e := range notification.Catalog {
+		v, hasEnabled := f.overrides[e.Key]
+		t, hasThresholds := f.thresholds[e.Key]
+		if !hasEnabled && !hasThresholds {
+			continue
+		}
+		o := notification.RuleSpec{Trigger: e.Key, NodeID: nodeID, WarnThreshold: t.Warn, CritThreshold: t.Crit, ForSeconds: t.ForSeconds}
+		if hasEnabled {
+			o.Enabled = &v
+		}
+		specs = append(specs, o)
 	}
-	return notification.NodeRules(specs, nodeID), nil
+	return specs
 }
 
 func (f *fakeNodeAlertRules) one(nodeID string, key notification.Trigger) (notification.NodeRule, error) {
@@ -72,6 +98,47 @@ func (f *fakeNodeAlertRules) ClearNodeRuleEnabled(_ context.Context, nodeID stri
 	defer f.mu.Unlock()
 	if nodeID == "node-1" {
 		delete(f.overrides, key)
+		f.actors = append(f.actors, by)
+	}
+	return f.one(nodeID, key)
+}
+
+func (f *fakeNodeAlertRules) SetNodeRuleThresholds(
+	_ context.Context, nodeID string, key notification.Trigger, enabled *bool, t notification.ThresholdOverride, by string,
+) (notification.NodeRule, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if nodeID != "node-1" {
+		return f.one(nodeID, key)
+	}
+	override := notification.RuleSpec{Trigger: key, NodeID: nodeID, WarnThreshold: t.Warn, CritThreshold: t.Crit, ForSeconds: t.ForSeconds}
+	rule, err := notification.MergeRule(fakeGlobalSpec(key), &override, nodeID)
+	if err == nil {
+		err = rule.ValidateThresholds()
+	}
+	if err != nil {
+		return notification.NodeRule{}, err
+	}
+	if f.thresholds == nil {
+		f.thresholds = map[notification.Trigger]notification.ThresholdOverride{}
+	}
+	if t.IsEmpty() {
+		delete(f.thresholds, key)
+	} else {
+		f.thresholds[key] = t
+	}
+	if enabled != nil {
+		f.overrides[key] = *enabled
+	}
+	f.actors = append(f.actors, by)
+	return f.one(nodeID, key)
+}
+
+func (f *fakeNodeAlertRules) ClearNodeRuleThresholds(_ context.Context, nodeID string, key notification.Trigger, by string) (notification.NodeRule, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if nodeID == "node-1" {
+		delete(f.thresholds, key)
 		f.actors = append(f.actors, by)
 	}
 	return f.one(nodeID, key)

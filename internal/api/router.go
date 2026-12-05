@@ -63,6 +63,7 @@ type Deps struct {
 	NotificationTestLimiter *corenotification.TestLimiter
 	NodeAlerts              v1.NodeAlertStore
 	NodeAlertRules          v1.NodeAlertRuleStore
+	GlobalAlertRules        v1.GlobalAlertRuleStore
 	// Monitors, MonitorProbe and MonitorAllowPrivateTargets back the
 	// website monitoring endpoints; a nil store answers 503.
 	Monitors                   v1.MonitorStore
@@ -136,6 +137,7 @@ func New(deps Deps) http.Handler {
 		NotificationTestLimiter: deps.NotificationTestLimiter,
 		NodeAlerts:              deps.NodeAlerts,
 		NodeAlertRules:          deps.NodeAlertRules,
+		GlobalAlertRules:        deps.GlobalAlertRules,
 
 		Monitors:                   deps.Monitors,
 		MonitorProbe:               deps.MonitorProbe,

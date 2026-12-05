@@ -167,6 +167,7 @@ func New(cfg *config.Config, logger *slog.Logger) (*App, error) {
 		NotificationTester: notificationTester,
 		NodeAlerts:         lazyNotificationStore{pool: pool, key: notificationKey},
 		NodeAlertRules:     lazyNotificationStore{pool: pool, key: notificationKey},
+		GlobalAlertRules:   lazyNotificationStore{pool: pool, key: notificationKey},
 
 		Monitors:                   lazyMonitorStore{pool: pool, key: notificationKey},
 		MonitorProbe:               monitorPipe,

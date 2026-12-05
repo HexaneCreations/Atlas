@@ -11,6 +11,7 @@ import { QueryState } from "../components/QueryState";
 import { emptyArt, errorArt } from "../lib/assets";
 import { ChannelFormModal } from "./notifications/ChannelForm";
 import { ChannelList } from "./notifications/ChannelList";
+import { DefaultAlertRules } from "./notifications/DefaultAlertRules";
 import { DeliveryList } from "./notifications/DeliveryList";
 
 const DELIVERIES_STEP = 25;
@@ -60,6 +61,8 @@ export function NotificationsPage() {
         />
         {all.length > 0 ? <ChannelList channels={all} onEdit={(channel) => { setForm({ channel }); }} /> : null}
       </Card>
+
+      <DefaultAlertRules />
 
       <RecentDeliveries channelNames={names} />
 
