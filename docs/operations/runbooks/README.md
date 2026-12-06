@@ -205,6 +205,17 @@ node reports again and is unarchived automatically.
 
 ---
 
+## Disk space, backups and the one-minute rollup
+
+Kept in their own files:
+
+- [disk-space.md](disk-space.md): disk at 70, 80 or 90 %, or full; install and
+  restore the daily backup.
+- [1m-chunk-rebuild.md](1m-chunk-rebuild.md): replace the one-minute rollup's
+  70-day chunk with one-day chunks.
+
+---
+
 ## Writing a new runbook
 
 - State the **trigger** first: the observable condition, not the diagnosis.

@@ -451,15 +451,19 @@ jobs:
           key: ${{ secrets.PROD_SSH_PRIVATE_KEY }}
           script: mkdir -p /root/atlas/secrets
 
-      # Only docker-compose.prod.yml — .env.prod and secrets/ are never
-      # sourced from the repository (see the job comment above).
-      - name: Copy docker-compose.prod.yml to the server
+      # docker-compose.prod.yml and the host maintenance scripts
+      # (deploy/ops: image prune, daily backup and its systemd units) —
+      # .env.prod and secrets/ are never sourced from the repository (see
+      # the job comment above). The backup timer is installed by hand once
+      # (docs/operations/runbooks/disk-space.md); this only refreshes the
+      # files it runs.
+      - name: Copy docker-compose.prod.yml and deploy/ops to the server
         uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.PROD_SERVER_HOST }}
           username: ${{ secrets.PROD_SERVER_USER }}
           key: ${{ secrets.PROD_SSH_PRIVATE_KEY }}
-          source: docker-compose.prod.yml
+          source: docker-compose.prod.yml,deploy/ops
           target: /root/atlas
           strip_components: 0
 
@@ -512,6 +516,18 @@ jobs:
             set -euo pipefail
             cd /root/atlas
             umask 077
+
+            # Free-space guard, before anything is pulled or recreated: under
+            # 2 GiB free on the filesystem holding the Postgres volume, the
+            # deploy stops here, the running release keeps serving, and no
+            # migration is applied. See docs/operations/runbooks/disk-space.md.
+            PG_VOLUME_DIR=$(docker volume inspect -f '{{ .Mountpoint }}' atlas-postgres-data-prod 2>/dev/null || echo /var/lib/docker)
+            FREE_BYTES=$(df -Pk "$PG_VOLUME_DIR" | awk 'NR == 2 { printf "%.0f", $4 * 1024 }')
+            if [ "$FREE_BYTES" -lt 2147483648 ]; then
+              echo "Only $FREE_BYTES bytes free under $PG_VOLUME_DIR (need 2 GiB); not deploying. Free space first: docs/operations/runbooks/disk-space.md" >&2
+              exit 1
+            fi
+            unset PG_VOLUME_DIR FREE_BYTES
 
             # Regenerated every deploy from the production Environment's
             # Variables — .env.prod is no longer hand-maintained on the
@@ -712,3 +728,15 @@ jobs:
             chmod 0444 postgres-certs/combined-ca-bundle.crt
 
             docker compose -f docker-compose.prod.yml up -d
+
+            # Old Atlas images are pruned only once the new atlas-server has
+            # stayed up for 30 seconds, and a failed prune never fails a
+            # deploy that already succeeded. Keeps this release and the one
+            # before it (see deploy/ops/prune-images.sh).
+            chmod 0750 deploy/ops/*.sh
+            sleep 30
+            if [ "$(docker inspect -f '{{.State.Running}}' atlas-server 2>/dev/null)" = "true" ]; then
+              bash deploy/ops/prune-images.sh || echo "image prune failed (non-fatal)" >&2
+            else
+              echo "atlas-server is not running 30s after deploy; skipping image prune" >&2
+            fi

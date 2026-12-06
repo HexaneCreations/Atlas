@@ -1,0 +1,12 @@
+# Runs atlas-backup.service once a day. Persistent catches up a run missed
+# while the host was down.
+[Unit]
+Description=Daily Atlas database backup
+
+[Timer]
+OnCalendar=*-*-* 03:15:00 UTC
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

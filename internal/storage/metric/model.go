@@ -188,6 +188,10 @@ type Query struct {
 	// MaxPoints caps points per series, so a wide range cannot return a
 	// response too large to render or transfer.
 	MaxPoints int
+
+	// autoSelected records that Normalize chose Resolution, so the age
+	// fallback may change it; an explicit choice is never changed.
+	autoSelected bool
 }
 
 // DefaultMaxPoints bounds a series when the caller does not choose. Roughly
@@ -226,6 +230,7 @@ func (q *Query) Normalize(now time.Time) error {
 	}
 	if q.Resolution == "" {
 		q.Resolution = autoResolution(q.To.Sub(q.From))
+		q.autoSelected = true
 	}
 	switch q.Resolution {
 	case ResolutionRaw, ResolutionMinute, ResolutionHour:
@@ -252,6 +257,46 @@ func autoResolution(span time.Duration) Resolution {
 	default:
 		return ResolutionHour
 	}
+}
+
+// Coverage is where each storage tier's data begins. A tier absent from the
+// map holds no data.
+type Coverage map[Resolution]time.Time
+
+// tiers orders the storage tiers from finest to coarsest.
+var tiers = [...]Resolution{ResolutionRaw, ResolutionMinute, ResolutionHour}
+
+// ResolutionForCoverage returns the tier to read when chosen was picked by
+// span and the range starts at from.
+//
+// Tiers keep different horizons (raw 30 days, one-minute 15, hourly two
+// years) and chunks can be dropped by hand, so the tier a span picks may hold
+// nothing at from. The first tier at chosen or coarser whose data starts at
+// or before from answers. If none does, the one reaching furthest back
+// answers, staying at chosen on a tie, so a new installation where every tier
+// starts at the same moment keeps its span-based choice. It never steps to a
+// finer tier, which would break the point budget the span choice protects.
+func ResolutionForCoverage(chosen Resolution, from time.Time, cov Coverage) Resolution {
+	start := 0
+	for i, t := range tiers {
+		if t == chosen {
+			start = i
+		}
+	}
+	best, bestStart, found := chosen, time.Time{}, false
+	for _, t := range tiers[start:] {
+		begins, ok := cov[t]
+		if !ok {
+			continue
+		}
+		if !begins.After(from) {
+			return t
+		}
+		if !found || begins.Before(bestStart) {
+			best, bestStart, found = t, begins, true
+		}
+	}
+	return best
 }
 
 // Result is the outcome of a query.

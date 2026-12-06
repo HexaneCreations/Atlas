@@ -67,6 +67,7 @@ func (p *Pool) Start(ctx context.Context) error {
 	poolCfg.MaxConnLifetimeJitter = p.cfg.MaxConnLifetime / 10
 	poolCfg.HealthCheckPeriod = 30 * time.Second
 	poolCfg.ConnConfig.Tracer = &queryTracer{logger: p.logger, slowQuery: slowQueryThreshold}
+	poolCfg.ConnConfig.OnNotice = newNoticeHandler(p.logger)
 
 	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {

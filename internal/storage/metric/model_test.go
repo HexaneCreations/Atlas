@@ -228,3 +228,52 @@ func assertInvalidArgument(t *testing.T, err error, field string) {
 		t.Errorf("details.field = %v, want %q", got, field)
 	}
 }
+
+// An auto-selected tier steps to a coarser one when its data starts after the
+// range does, and never to a finer one.
+func TestResolutionForCoverage(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	day := 24 * time.Hour
+	steady := metric.Coverage{
+		metric.ResolutionRaw:    now.Add(-30 * day),
+		metric.ResolutionMinute: now.Add(-15 * day),
+		metric.ResolutionHour:   now.Add(-700 * day),
+	}
+	afterManualDrop := metric.Coverage{
+		metric.ResolutionRaw:    now.Add(-30 * day),
+		metric.ResolutionMinute: now.Add(-5 * day),
+		metric.ResolutionHour:   now.Add(-700 * day),
+	}
+	fresh := metric.Coverage{
+		metric.ResolutionRaw:    now.Add(-2 * time.Hour),
+		metric.ResolutionMinute: now.Add(-2 * time.Hour),
+		metric.ResolutionHour:   now.Add(-2 * time.Hour),
+	}
+
+	cases := []struct {
+		name   string
+		chosen metric.Resolution
+		from   time.Time
+		cov    metric.Coverage
+		want   metric.Resolution
+	}{
+		{"raw covered", metric.ResolutionRaw, now.Add(-6 * time.Hour), steady, metric.ResolutionRaw},
+		{"old raw window past raw retention", metric.ResolutionRaw, now.Add(-40 * day), steady, metric.ResolutionHour},
+		{"old raw window inside raw retention", metric.ResolutionRaw, now.Add(-20 * day), steady, metric.ResolutionRaw},
+		{"1m covered", metric.ResolutionMinute, now.Add(-14 * day), steady, metric.ResolutionMinute},
+		{"1m past retention goes to 1h, not raw", metric.ResolutionMinute, now.Add(-20 * day), steady, metric.ResolutionHour},
+		{"1m after a manual drop", metric.ResolutionMinute, now.Add(-7 * day), afterManualDrop, metric.ResolutionHour},
+		{"1h stays", metric.ResolutionHour, now.Add(-1000 * day), steady, metric.ResolutionHour},
+		{"new install keeps the span choice", metric.ResolutionMinute, now.Add(-7 * day), fresh, metric.ResolutionMinute},
+		{"empty coverage keeps the span choice", metric.ResolutionMinute, now.Add(-7 * day), metric.Coverage{}, metric.ResolutionMinute},
+		{"empty chosen tier steps to a tier with data", metric.ResolutionMinute, now.Add(-7 * day),
+			metric.Coverage{metric.ResolutionHour: now.Add(-1 * day)}, metric.ResolutionHour},
+	}
+	for _, c := range cases {
+		if got := metric.ResolutionForCoverage(c.chosen, c.from, c.cov); got != c.want {
+			t.Errorf("%s: got %s, want %s", c.name, got, c.want)
+		}
+	}
+}

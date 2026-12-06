@@ -1,0 +1,14 @@
+# Daily Atlas database backup. Installed by hand; see
+# docs/operations/runbooks/disk-space.md ("Install the daily backup").
+[Unit]
+Description=Atlas daily database backup (without metric time series)
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/root/atlas/deploy/ops/backup.sh
+Nice=10
+IOSchedulingClass=idle
+# A dump of this database takes seconds to minutes; an hour means it hung.
+TimeoutStartSec=1h

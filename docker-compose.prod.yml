@@ -25,6 +25,16 @@
 
 name: atlas-prod
 
+# Every service logs through Docker's json-file driver, which keeps logs
+# forever by default; container logs reached 1.6 GB before the 2026-12-03 full
+# disk. Three 10 MB files per container is the ceiling. Changing this
+# recreates the containers on the next `up -d`, Postgres included.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   # A fresh named volume is created root:root 0755 by Docker — verified
   # directly: atlas-server (uid 10001, all capabilities dropped, per the
@@ -41,6 +51,7 @@ services:
     volumes:
       - atlas-fleet-data:/fleet-data
     restart: "no"
+    logging: *default-logging
     # A chown needs no network at all.
     network_mode: none
 
@@ -57,6 +68,7 @@ services:
     # running both stacks side by side collides otherwise.
     container_name: atlas-postgres-prod
     restart: unless-stopped
+    logging: *default-logging
     # Atlas's own config validation (internal/platform/config/validate.go)
     # refuses anything but verify-ca/verify-full in production, and Atlas has
     # no custom-CA option (system trust store only) — so this server must
@@ -71,6 +83,17 @@ services:
       - ssl_cert_file=/etc/postgresql/certs/server.crt
       - -c
       - ssl_key_file=/etc/postgresql/certs/server.key
+      # Caps temporary files per process, so one runaway sort cannot fill
+      # the disk. It must stay above the largest legitimate sort: compressing
+      # a one-day raw chunk (1.6-2 GB uncompressed) spills at most about its
+      # own size. A statement over the cap fails and its transaction rolls
+      # back; a compression job leaves that chunk uncompressed and retries
+      # on its next run. See docs/operations/runbooks/disk-space.md.
+      - -c
+      - temp_file_limit=5GB
+      # Logs every temporary file of 64 MB or more, with the statement.
+      - -c
+      - log_temp_files=64MB
     environment:
       POSTGRES_DB: atlas
       POSTGRES_USER: atlas
@@ -145,6 +168,7 @@ services:
         VERSION: ${ATLAS_VERSION:-dev}
     container_name: atlas-server
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
       atlas-fleet-volume-init:
         condition: service_completed_successfully
@@ -238,6 +262,7 @@ services:
       dockerfile: Dockerfile
     container_name: atlas-ui
     restart: unless-stopped
+    logging: *default-logging
     networks:
       - atlas-internal
     # Published to loopback only: an existing host/system Caddy (managed

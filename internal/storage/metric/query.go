@@ -29,8 +29,16 @@ type seriesKey struct {
 func (r *Repository) Query(ctx context.Context, q Query) (Result, error) {
 	const op = "metric.Repository.Query"
 
-	if err := q.Normalize(time.Now()); err != nil {
+	now := time.Now()
+	if err := q.Normalize(now); err != nil {
 		return Result{}, err
+	}
+	// Only an auto-selected tier falls back; an explicit one is honoured and
+	// reported as is. Without coverage the span-based choice stands.
+	if q.autoSelected {
+		if cov, err := r.coverage(ctx, now); err == nil {
+			q.Resolution = ResolutionForCoverage(q.Resolution, q.From, cov)
+		}
 	}
 
 	rows, err := r.queryRows(ctx, q)
