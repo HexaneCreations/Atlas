@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import { ArrowRight } from "lucide-react";
 import type { Node, NodeStatus } from "../../api/types";
-import { nodePrimaryLabel, nodeSecondaryLabel } from "../../lib/nodeIdentity";
+import { nodeDisplayName } from "../../lib/nodeIdentity";
 import { activeNodes } from "../../lib/nodeArchive";
 import { countByStatus } from "../nodes/useNodeTable";
 
@@ -109,8 +109,8 @@ export function FleetSummary({
               aria-hidden="true"
               className={`h-1.5 w-1.5 rounded-full ${STATUS_STYLE[n.status].dot}`}
             />
-            <span className="truncate" title={nodeSecondaryLabel(n) ?? undefined}>
-              {nodePrimaryLabel(n)}
+            <span className="truncate" title={n.node_id}>
+              {nodeDisplayName(n, allNodes)}
             </span>
           </button>
         ))}

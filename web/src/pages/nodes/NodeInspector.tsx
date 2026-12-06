@@ -5,7 +5,7 @@ import { Badge, type Tone } from "../../components/Badge";
 import { EmptyState } from "../../components/EmptyState";
 import { CopyButton } from "../processes/ProcessInspector";
 import { emptyArt } from "../../lib/assets";
-import { nodePrimaryLabel, nodeSecondaryLabel } from "../../lib/nodeIdentity";
+import { nodeDisplayName, nodeSecondaryID } from "../../lib/nodeIdentity";
 import { formatAgo, formatBytes, formatDuration, formatValue } from "../../format";
 import { useAuth } from "../../auth/AuthContext";
 import { AlertMute } from "./AlertMute";
@@ -44,12 +44,15 @@ type Tab = "hardware" | "resources" | "network" | "workload" | "metadata" | "ale
  */
 export function NodeInspector({
   node,
+  peers,
   values,
   collectors,
   isPrimary,
   onClose,
 }: {
   node: Node;
+  /** Every known node, so a shared name is disambiguated. */
+  peers: readonly Node[];
   values: LatestValue[];
   collectors: CollectorsResponse | undefined;
   /** True when this node is the host Atlas runs on, which is the only node
@@ -64,17 +67,16 @@ export function NodeInspector({
 
   return (
     <aside
-      aria-label={`Node details: ${nodePrimaryLabel(node)}`}
+      aria-label={`Node details: ${nodeDisplayName(node, peers)}`}
       className="elev-3 sticky top-0 flex max-h-[calc(100vh-7rem)] flex-col overflow-hidden rounded-xl"
     >
       <header className="flex items-start justify-between gap-3 border-b border-border p-4">
         <div className="min-w-0">
-          <h2 className="truncate text-base font-semibold text-text" title={node.node_id}>
-            {nodePrimaryLabel(node)}
-          </h2>
-          {nodeSecondaryLabel(node) ? (
-            <p className="truncate text-xs text-text-muted" title={nodeSecondaryLabel(node)}>
-              {nodeSecondaryLabel(node)}
+          <h2 className="truncate text-base font-semibold text-text">{nodeDisplayName(node, peers)}</h2>
+          {nodeSecondaryID(node) ? (
+            <p className="flex items-center gap-1.5 text-xs text-text-muted">
+              <span className="font-mono" title={node.node_id}>{nodeSecondaryID(node)}</span>
+              <CopyButton value={node.node_id} label="Copy ID" />
             </p>
           ) : null}
           <div className="mt-1 flex flex-wrap items-center gap-2">

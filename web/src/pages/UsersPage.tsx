@@ -63,6 +63,7 @@ import {
   roleRevokeGuard,
 } from "./usersAccess";
 import { EMPTY_ACCESS, diff, editorReducer, initialEditorState, problems, toBody } from "./accessEditor";
+import { nodeDisplayNames } from "../lib/nodeIdentity";
 import { AccessGrid, AccessTab, ChangeList } from "./users/AccessEditor";
 import { RoleGrantsTable } from "./users/RoleGrants";
 
@@ -128,15 +129,14 @@ function isFleetWideAdmin(g: Grant): boolean {
 }
 
 /**
- * The display scope for a grant or page-access assignment — "fleet-wide", or
- * the node's stable id (the primary label Nodes/NodeSwitcher show) with the
- * hostname in parentheses as secondary context when it is known and differs.
+ * The display scope for a grant or page-access assignment: "fleet-wide", or
+ * the node's display name (see lib/nodeIdentity). A node Atlas no longer
+ * knows is shown by its full id, the only thing left to identify it.
  */
 function scopeLabel(a: { fleet_wide: boolean; node_id?: string }, nodeNames: Map<string, string>): string {
   if (a.fleet_wide) return "fleet-wide";
   if (!a.node_id) return "unknown node";
-  const hostname = nodeNames.get(a.node_id);
-  return hostname && hostname !== a.node_id ? `${a.node_id} (${hostname})` : a.node_id;
+  return nodeNames.get(a.node_id) ?? a.node_id;
 }
 
 // ------------------------------------------------------------ Avatar ----
@@ -207,16 +207,10 @@ export function UsersPage() {
     return all.filter((u) => u.username.toLowerCase().includes(q));
   }, [all, search]);
 
-  // Grants carry a node_id, which is the primary label everywhere now
-  // (see lib/nodeIdentity). This lookup adds the node's hostname as
-  // parenthetical context in scopeLabel; it shares its cache with the grant
-  // modals' own useNodes() calls.
+  // Grants carry a node_id; scopeLabel shows the node's display name instead.
+  // Shares its cache with the grant modals' own useNodes() calls.
   const nodesQuery = useNodes();
-  const nodeNames = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const n of nodesQuery.data?.nodes ?? []) map.set(n.node_id, n.hostname);
-    return map;
-  }, [nodesQuery.data]);
+  const nodeNames = useMemo(() => nodeDisplayNames(nodesQuery.data?.nodes ?? []), [nodesQuery.data]);
 
   // Per-user page access, for the list column's badge. Fanned out over every
   // known user (not just the filtered view) so the count is stable across
@@ -917,7 +911,7 @@ function UserDetailPanel({
           />
         </div>
       ) : (
-        <ActivityLog userID={user.id} audit={audit} />
+        <ActivityLog userID={user.id} audit={audit} nodeNames={nodeNames} />
       )}
     </Card>
   );
@@ -1034,9 +1028,11 @@ function SectionState({
 function ActivityLog({
   userID,
   audit,
+  nodeNames,
 }: {
   userID: string;
   audit: ReturnType<typeof useUserAudit>;
+  nodeNames: Map<string, string>;
 }) {
   const entries = audit.data?.entries ?? emptyArray<AuditEntry>();
   return (
@@ -1063,7 +1059,7 @@ function ActivityLog({
                 {typeof e.detail?.page === "string" ? ` · ${e.detail.page}` : ""}
                 {typeof e.detail?.role_access === "string" ? ` · ${e.detail.role_access}` : ""}
                 {e.detail?.fleet_wide === true ? " · fleet-wide" : ""}
-                {typeof e.detail?.node_id === "string" ? ` · ${e.detail.node_id}` : ""}
+                {typeof e.detail?.node_id === "string" ? ` · ${nodeNames.get(e.detail.node_id) ?? e.detail.node_id}` : ""}
               </p>
             </li>
           ))}
@@ -1100,8 +1096,9 @@ function CreateUserModal({
   const [withAccess, setWithAccess] = useState(false);
   const [editor, dispatch] = useReducer(editorReducer, EMPTY_ACCESS, initialEditorState);
   const nodes = useNodes();
+  const nodeNames = useMemo(() => nodeDisplayNames(nodes.data?.nodes ?? []), [nodes.data]);
   const changes = diff(editor.server, editor.draft);
-  const issues = problems(editor.draft);
+  const issues = problems(editor.draft, nodeNames);
   const sendAccess = withAccess && changes.length > 0;
 
   function submit(e: { preventDefault: () => void }) {
@@ -1156,7 +1153,7 @@ function CreateUserModal({
               canChangeAdmin={actorIsSuperadmin}
               onEdit={(edit) => { dispatch({ type: "edit", edit }); }}
             />
-            <ChangeList changes={changes} />
+            <ChangeList changes={changes} names={nodeNames} />
             {issues.length > 0 ? (
               <ul className="text-xs text-danger">
                 {issues.map((m) => <li key={m}>{m}</li>)}

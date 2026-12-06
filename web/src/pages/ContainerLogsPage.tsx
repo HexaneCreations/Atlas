@@ -6,7 +6,7 @@ import type { Container, ContainerState } from "../api/types";
 import { emptyArray } from "../api/empty";
 import { Card } from "../components/Card";
 import { Badge, type Tone } from "../components/Badge";
-import { nodePrimaryLabel } from "../lib/nodeIdentity";
+import { nodeDisplayName, shortNodeID } from "../lib/nodeIdentity";
 import { LogViewer } from "./containers/LogViewer";
 
 const STATE_TONE: Record<ContainerState, Tone> = {
@@ -74,8 +74,8 @@ export function ContainerLogsPage() {
             <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-muted">
               <span>
                 Node:{" "}
-                <span className="text-text">
-                  {node ? nodePrimaryLabel(node) : (nodeID ?? "—")}
+                <span className="text-text" title={nodeID}>
+                  {node ? nodeDisplayName(node, nodes.data?.nodes) : nodeID ? shortNodeID(nodeID) : "—"}
                 </span>
               </span>
               {container ? (

@@ -12,7 +12,7 @@ import { EmptyAction } from "../components/EmptyState";
 import { RowMenu } from "../components/RowMenu";
 import { activeNodes, isArchived, useCanArchiveNodes } from "../lib/nodeArchive";
 import { emptyArt } from "../lib/assets";
-import { nodePrimaryLabel, nodeSecondaryLabel } from "../lib/nodeIdentity";
+import { nodeDisplayName, nodeSecondaryID } from "../lib/nodeIdentity";
 import { SearchInput, FilterSelect, Toolbar } from "../components/Toolbar";
 import { formatAgo, formatDuration, formatValue } from "../format";
 import { FleetDistribution } from "./nodes/FleetDistribution";
@@ -187,7 +187,7 @@ export function NodesPage() {
               <SearchInput
                 value={filters.search}
                 onChange={(v) => { setFilters((f) => ({ ...f, search: v })); }}
-                placeholder="Search hostname, node ID, IP, platform, or kernel…"
+                placeholder="Search name, node ID, IP, platform, or kernel…"
               />
               <FilterSelect
                 value={filters.status}
@@ -281,6 +281,7 @@ export function NodesPage() {
                     <NodeRow
                       key={n.node_id}
                       node={n}
+                      peers={registered}
                       values={fleet.byNode.get(n.node_id) ?? emptyArray()}
                       selected={n.node_id === selectedID}
                       showVitals={!selected}
@@ -298,6 +299,7 @@ export function NodesPage() {
         {selected ? (
           <NodeInspector
             node={selected}
+            peers={registered}
             values={fleet.byNode.get(selected.node_id) ?? emptyArray()}
             collectors={collectors.data}
             isPrimary={selected.node_id === primaryID}
@@ -355,6 +357,7 @@ function SortableTh({
 
 function NodeRow({
   node: n,
+  peers,
   values,
   selected,
   showVitals,
@@ -363,6 +366,7 @@ function NodeRow({
   onArchive,
 }: {
   node: Node;
+  peers: readonly Node[];
   values: Parameters<typeof readVitals>[0];
   selected: boolean;
   showVitals: boolean;
@@ -382,12 +386,10 @@ function NodeRow({
       }`}
     >
       <td className="max-w-[14rem] px-3 py-2">
-        <span className="block truncate font-medium text-text" title={n.node_id}>
-          {nodePrimaryLabel(n)}
-        </span>
-        {nodeSecondaryLabel(n) ? (
-          <span className="block truncate text-[11px] text-text-subtle" title={nodeSecondaryLabel(n)}>
-            {nodeSecondaryLabel(n)}
+        <span className="block truncate font-medium text-text">{nodeDisplayName(n, peers)}</span>
+        {nodeSecondaryID(n) ? (
+          <span className="block truncate font-mono text-[11px] text-text-subtle" title={n.node_id}>
+            {nodeSecondaryID(n)}
           </span>
         ) : null}
       </td>

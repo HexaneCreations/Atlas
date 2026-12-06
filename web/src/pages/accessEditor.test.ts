@@ -44,7 +44,7 @@ function server(partial: Partial<UserAccessResponse>): UserAccessResponse {
   return { ...EMPTY_ACCESS, version: "v1", ...partial };
 }
 
-const lines = (s: UserAccessResponse, d = toDraft(s)) => diff(s, d).map(changeText);
+const lines = (s: UserAccessResponse, d = toDraft(s)) => diff(s, d).map((c) => changeText(c));
 
 describe("toDraft", () => {
   it("shows one role per scope, the highest", () => {

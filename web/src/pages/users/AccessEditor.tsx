@@ -4,6 +4,7 @@ import { useNodes, usePutUserAccess, useUserAccess } from "../../api/queries";
 import type { Page, UserAccessResponse } from "../../api/types";
 import { Button } from "../../components/Button";
 import { useToast } from "../../components/Toast";
+import { nodeDisplayNames, nodeSecondaryID, shortNodeID } from "../../lib/nodeIdentity";
 import { ADMIN_ONLY_SUPERADMIN_MESSAGE } from "../usersAccess";
 import {
   EDITABLE_ROLES,
@@ -25,6 +26,7 @@ import {
   type Change,
   type Draft,
   type Edit,
+  type NodeNames,
   type RoleChoice,
   type RowKey,
 } from "../accessEditor";
@@ -67,7 +69,8 @@ export function AccessGrid({
   canChangeAdmin?: boolean;
   onEdit: (e: Edit) => void;
 }) {
-  const hostnames = new Map(nodes.map((n) => [n.node_id, n.hostname]));
+  const byID = new Map(nodes.map((n) => [n.node_id, n]));
+  const names = nodeDisplayNames(nodes);
   const rows: RowKey[] = [FLEET, ...nodeRows(server, nodes)];
   const fleetRole = draft.roles[FLEET];
 
@@ -87,22 +90,24 @@ export function AccessGrid({
             const own = draft.roles[row];
             const hasRole = rowHasRole(draft, row);
             const pagesDisabled = readOnly || (!isFleet && !hasRole);
-            const hostname = hostnames.get(row);
-            const known = isFleet || hostnames.has(row);
+            const info = byID.get(row);
+            const known = isFleet || info !== undefined;
+            const label = isFleet ? "fleet-wide" : (names.get(row) ?? shortNodeID(row));
+            const secondaryID = info ? nodeSecondaryID(info) : undefined;
             const ticked = new Set(draft.pages[row] ?? []);
             const select = roleSelectState(own, canChangeAdmin);
             return (
               <tr key={row} className="border-t border-border/60 align-top">
                 <td className="py-2.5 pr-3">
-                  <span className="font-medium text-text">{isFleet ? "Fleet-wide" : row}</span>
-                  {!isFleet && hostname && hostname !== row ? (
-                    <span className="block text-xs text-text-muted">{hostname}</span>
+                  <span className="font-medium text-text" title={isFleet ? undefined : row}>{isFleet ? "Fleet-wide" : label}</span>
+                  {secondaryID ? (
+                    <span className="block font-mono text-xs text-text-muted" title={row}>{secondaryID}</span>
                   ) : null}
                   {!known ? <span className="block text-xs text-warning">node no longer reporting</span> : null}
                 </td>
                 <td className="py-2.5 pr-3">
                   <select
-                    aria-label={`Role for ${isFleet ? "fleet-wide" : row}`}
+                    aria-label={`Role for ${label}`}
                     value={own ?? "none"}
                     disabled={readOnly || select.selectDisabled}
                     title={!readOnly && !canChangeAdmin ? ADMIN_ONLY_SUPERADMIN_MESSAGE : undefined}
@@ -175,7 +180,7 @@ export function AccessGrid({
 
 /** The readable preview of what Save will do. Removed rows the editor does
  *  not show are labelled as such. */
-export function ChangeList({ changes }: { changes: readonly Change[] }) {
+export function ChangeList({ changes, names }: { changes: readonly Change[]; names?: NodeNames }) {
   if (changes.length === 0) return null;
   return (
     <ul aria-label="Pending changes" className="flex flex-col gap-0.5 rounded-lg border border-border bg-surface-hover/40 p-2 text-xs">
@@ -185,7 +190,7 @@ export function ChangeList({ changes }: { changes: readonly Change[] }) {
           className={c.op === "grant" ? "text-success" : c.removedBecause ? "text-warning" : "text-danger"}
         >
           {c.op === "grant" ? "+ " : "− "}
-          {changeText(c)}
+          {changeText(c, names)}
         </li>
       ))}
     </ul>
@@ -269,7 +274,8 @@ export function AccessTab({
     }
   }, [loadedVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const issues = useMemo(() => problems(state.draft), [state.draft]);
+  const names = useMemo(() => nodeDisplayNames(nodes.data?.nodes ?? []), [nodes.data]);
+  const issues = useMemo(() => problems(state.draft, names), [state.draft, names]);
   const dirty = changes.length > 0;
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => { onDirtyChange(false); }, [onDirtyChange]);
@@ -329,7 +335,7 @@ export function AccessTab({
       />
       {!readOnly ? (
         <>
-          <ChangeList changes={changes} />
+          <ChangeList changes={changes} names={names} />
           {issues.length > 0 ? (
             <ul className="text-xs text-danger">
               {issues.map((m) => <li key={m}>{m}</li>)}

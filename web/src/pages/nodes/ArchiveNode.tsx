@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Archive, ArchiveRestore } from "lucide-react";
-import { useArchiveNodes } from "../../api/queries";
+import { useArchiveNodes, useNodes } from "../../api/queries";
 import type { Node } from "../../api/types";
 import { Badge } from "../../components/Badge";
 import { Button } from "../../components/Button";
@@ -9,7 +9,7 @@ import { useToast } from "../../components/Toast";
 import { formatDateTime } from "../../format";
 import { messageFor } from "../../lib/apiMessage";
 import { isArchived, useCanArchiveNodes } from "../../lib/nodeArchive";
-import { nodePrimaryLabel } from "../../lib/nodeIdentity";
+import { nodeDisplayName } from "../../lib/nodeIdentity";
 
 /**
  * Confirms archiving or unarchiving one or more nodes. `archive` false
@@ -26,10 +26,11 @@ export function ArchiveNodesModal({
   onClose: () => void;
 }) {
   const mutation = useArchiveNodes();
+  const peers = useNodes().data?.nodes ?? nodes;
   const { push } = useToast();
   const [error, setError] = useState<string | null>(null);
   const one = nodes.length === 1 ? nodes[0] : undefined;
-  const subject = one ? nodePrimaryLabel(one) : `${String(nodes.length)} nodes`;
+  const subject = one ? nodeDisplayName(one, peers) : `${String(nodes.length)} nodes`;
   const verb = archive ? "Archive" : "Unarchive";
 
   const confirm = () => {
@@ -54,8 +55,8 @@ export function ArchiveNodesModal({
       {one ? null : (
         <ul className="mt-2 flex flex-wrap gap-1.5">
           {nodes.map((n) => (
-            <li key={n.node_id} className="elev-1 rounded px-2 py-1 font-mono text-[11px] text-text-muted">
-              {nodePrimaryLabel(n)}
+            <li key={n.node_id} className="elev-1 rounded px-2 py-1 text-xs text-text" title={n.node_id}>
+              {nodeDisplayName(n, peers)}
             </li>
           ))}
         </ul>

@@ -1,12 +1,12 @@
 import { Bell, BellOff } from "lucide-react";
-import { useMuteNode } from "../../api/queries";
+import { useMuteNode, useNodes } from "../../api/queries";
 import type { MuteDuration, Node } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { Badge } from "../../components/Badge";
 import { Button } from "../../components/Button";
 import { useToast } from "../../components/Toast";
 import { messageFor } from "../../lib/apiMessage";
-import { nodePrimaryLabel } from "../../lib/nodeIdentity";
+import { nodeDisplayName } from "../../lib/nodeIdentity";
 import { MUTE_CHOICES, muteLabel } from "./muteModel";
 
 /** Mutes or unmutes one node's alerts. Nothing without
@@ -14,6 +14,7 @@ import { MUTE_CHOICES, muteLabel } from "./muteModel";
 export function AlertMute({ node }: { node: Node }) {
   const { user } = useAuth();
   const mute = useMuteNode();
+  const peers = useNodes().data?.nodes;
   const { push } = useToast();
   if (!user?.can_manage_notifications) return null;
 
@@ -22,7 +23,7 @@ export function AlertMute({ node }: { node: Node }) {
       { nodeID: node.node_id, duration },
       {
         onSuccess: () => {
-          push({ tone: "success", title: `Alerts ${duration ? "muted" : "unmuted"} for ${nodePrimaryLabel(node)}` });
+          push({ tone: "success", title: `Alerts ${duration ? "muted" : "unmuted"} for ${nodeDisplayName(node, peers)}` });
         },
       },
     );

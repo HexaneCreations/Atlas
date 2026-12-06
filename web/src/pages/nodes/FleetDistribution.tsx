@@ -3,7 +3,7 @@ import type { Node } from "../../api/types";
 import { Card, CardHeader } from "../../components/Card";
 import { TopList } from "../../components/TopList";
 import { formatDuration } from "../../format";
-import { nodePrimaryLabel, nodeSecondaryLabel } from "../../lib/nodeIdentity";
+import { nodeDisplayName } from "../../lib/nodeIdentity";
 import { UNTAGGED, untaggedLast } from "./useNodeTable";
 
 /**
@@ -97,9 +97,9 @@ function UptimeOverview({ nodes }: { nodes: Node[] }) {
 
   return (
     <div className="flex flex-col gap-3">
-      <UptimeRow label="Longest" node={longest} />
-      {known.length > 2 ? <UptimeRow label="Median" node={median} /> : null}
-      {known.length > 1 ? <UptimeRow label="Shortest" node={shortest} /> : null}
+      <UptimeRow label="Longest" node={longest} peers={nodes} />
+      {known.length > 2 ? <UptimeRow label="Median" node={median} peers={nodes} /> : null}
+      {known.length > 1 ? <UptimeRow label="Shortest" node={shortest} peers={nodes} /> : null}
       {stale ? (
         <p className="border-t border-border pt-2.5 text-[11px] leading-relaxed text-text-subtle">
           For a node that is not reporting, this is how long it had been up when it went quiet.
@@ -109,13 +109,13 @@ function UptimeOverview({ nodes }: { nodes: Node[] }) {
   );
 }
 
-function UptimeRow({ label, node }: { label: string; node: Node | undefined }) {
+function UptimeRow({ label, node, peers }: { label: string; node: Node | undefined; peers: Node[] }) {
   if (!node) return null;
   return (
     <div className="flex items-baseline gap-2">
       <span className="eyebrow shrink-0">{label}</span>
-      <span className="min-w-0 flex-1 truncate text-xs text-text-muted" title={nodeSecondaryLabel(node) ?? undefined}>
-        {nodePrimaryLabel(node)}
+      <span className="min-w-0 flex-1 truncate text-xs text-text" title={node.node_id}>
+        {nodeDisplayName(node, peers)}
       </span>
       <span className="shrink-0 text-sm font-semibold tabular-nums text-text">
         {node.uptime_seconds ? formatDuration(node.uptime_seconds) : "—"}

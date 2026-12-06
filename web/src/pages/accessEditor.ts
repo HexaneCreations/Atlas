@@ -203,14 +203,14 @@ function without<T>(o: Readonly<Record<RowKey, T>>, key: RowKey): Record<RowKey,
  * a fleet-wide role; a fleet-wide page other than Users needs at least one
  * role somewhere.
  */
-export function problems(d: Draft): string[] {
+export function problems(d: Draft, names: NodeNames = NO_NAMES): string[] {
   const anyRole = Object.keys(d.roles).length > 0;
   const out: string[] = [];
   for (const [row, list] of Object.entries(d.pages)) {
     for (const p of list) {
       if (p === "users") continue;
       if (row === FLEET ? !anyRole : !rowHasRole(d, row)) {
-        out.push(row === FLEET ? `${p} (fleet-wide) needs a role somewhere` : `${p} on node ${row} needs a role on that node or fleet-wide`);
+        out.push(row === FLEET ? `${p} (fleet-wide) needs a role somewhere` : `${p} on node ${nodeText(row, names)} needs a role on that node or fleet-wide`);
       }
     }
   }
@@ -239,13 +239,22 @@ export interface Change {
   removedBecause?: string;
 }
 
-function scopeText(row: RowKey): string {
-  return row === FLEET ? "fleet-wide" : `node ${row}`;
+/** Display names by node id (see lib/nodeIdentity). A node missing from the
+ *  map is shown by its id. */
+export type NodeNames = ReadonlyMap<string, string>;
+const NO_NAMES: NodeNames = new Map();
+
+function nodeText(row: RowKey, names: NodeNames): string {
+  return names.get(row) ?? row;
+}
+
+function scopeText(row: RowKey, names: NodeNames): string {
+  return row === FLEET ? "fleet-wide" : `node ${nodeText(row, names)}`;
 }
 
 /** One line per change, for the save preview. */
-export function changeText(c: Change): string {
-  const what = `${c.kind === "role" ? "role" : "page"} ${c.value} (${scopeText(c.row)})`;
+export function changeText(c: Change, names: NodeNames = NO_NAMES): string {
+  const what = `${c.kind === "role" ? "role" : "page"} ${c.value} (${scopeText(c.row, names)})`;
   if (c.op === "grant") return `Grant ${what}`;
   if (c.removedBecause) return `Removed: ${what} — ${c.removedBecause}`;
   return `Revoke ${what}`;

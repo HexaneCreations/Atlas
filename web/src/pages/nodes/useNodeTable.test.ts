@@ -95,3 +95,12 @@ describe("archived nodes in the explorer", () => {
     expect(countByStatus([live, gone])).toEqual({ up: 1, stale: 0, down: 0 });
   });
 });
+
+describe("the Node column sorts by display name", () => {
+  it("compares names case-insensitively, not node ids", () => {
+    const vultr = node({ node_id: "aaaa", hostname: "vultr" });
+    const monitor = node({ node_id: "zzzz", hostname: "Server-monitering" });
+    expect(compare(monitor, vultr, "hostname")).toBeLessThan(0);
+    expect(compare(node({ hostname: "web" }), node({ hostname: "WEB" }), "hostname")).toBe(0);
+  });
+});

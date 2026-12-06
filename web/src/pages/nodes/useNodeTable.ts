@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import type { Node, NodeStatus } from "../../api/types";
 import { isArchived } from "../../lib/nodeArchive";
+import { nodeDisplayName } from "../../lib/nodeIdentity";
 
 export type SortKey =
   | "hostname"
@@ -121,9 +122,9 @@ const STATUS_RANK: Record<NodeStatus, number> = { down: 0, stale: 1, up: 2 };
 export function compare(a: Node, b: Node, key: SortKey): number {
   switch (key) {
     case "hostname":
-      // The "Node" column shows node_id as its primary label, so it sorts by
-      // node_id. (The SortKey is still named "hostname" for compatibility.)
-      return a.node_id.localeCompare(b.node_id);
+      // The "Node" column's primary label is the display name, so it sorts by
+      // that, case-insensitively; node_id breaks ties in the caller.
+      return nodeDisplayName(a).localeCompare(nodeDisplayName(b), undefined, { sensitivity: "base" });
     case "status":
       return STATUS_RANK[a.status] - STATUS_RANK[b.status];
     case "environment":

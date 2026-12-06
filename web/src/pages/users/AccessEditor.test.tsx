@@ -106,7 +106,8 @@ describe("AccessGrid for a non-superadmin", () => {
     const html = render(false);
     expect(html.match(/<option value="admin" disabled=""/g)).toHaveLength(2);
     expect(html).toMatch(/aria-label="Role for fleet-wide"[^>]*disabled=""/);
-    expect(html).not.toMatch(/aria-label="Role for n1"[^>]*disabled=""/);
+    expect(html).toContain('aria-label="Role for web-1"');
+    expect(html).not.toMatch(/aria-label="Role for web-1"[^>]*disabled=""/);
     expect(html).toContain("Only a superadmin can change admin access");
   });
 

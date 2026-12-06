@@ -31,7 +31,7 @@ import { Badge, type Tone } from "../components/Badge";
 import { PageHeader } from "../components/PageHeader";
 import { QueryState } from "../components/QueryState";
 import { emptyArt, errorArt } from "../lib/assets";
-import { nodePrimaryLabel, nodeSecondaryLabel } from "../lib/nodeIdentity";
+import { nodeDisplayName, nodeSecondaryID } from "../lib/nodeIdentity";
 import { TABLE, TABLE_WRAP, TD, TD_MUTED, TD_NUM, TH, THEAD_TR, TR } from "../components/table";
 import { formatAgo, formatDuration, formatValue } from "../format";
 
@@ -149,7 +149,7 @@ export function OverviewPage() {
           {
             label: "CPU",
             value: cpu ? formatValue(cpu.value, "percent") : "—",
-            hint: nodePrimaryLabel(node),
+            hint: nodeDisplayName(node, registered),
             tone: cpu && cpu.value >= 90 ? "danger" : cpu && cpu.value >= 75 ? "warning" : "default",
           },
           {
@@ -182,10 +182,10 @@ export function OverviewPage() {
       <FleetSummary nodes={nodeList} selectedID={node.node_id} onSelect={setSelectedNodeID} />
 
       <h2 className="eyebrow mb-3">
-        This node · {nodePrimaryLabel(node)}
-        {nodeSecondaryLabel(node) ? (
-          <span className="ml-2 font-normal normal-case text-text-muted">
-            {nodeSecondaryLabel(node)}
+        This node · <span className="normal-case">{nodeDisplayName(node, registered)}</span>
+        {nodeSecondaryID(node) ? (
+          <span className="ml-2 font-mono font-normal normal-case text-text-muted" title={node.node_id}>
+            {nodeSecondaryID(node)}
           </span>
         ) : null}
       </h2>
