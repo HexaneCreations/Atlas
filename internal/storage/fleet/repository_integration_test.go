@@ -29,6 +29,14 @@ const testDatabaseURLEnv = "ATLAS_TEST_DATABASE_URL"
 
 func newRepository(t *testing.T) *fleet.Repository {
 	t.Helper()
+	repo, _ := newRepositoryAndPool(t)
+	return repo
+}
+
+// newRepositoryAndPool also returns the pool, for tests that seed tables the
+// repository does not write.
+func newRepositoryAndPool(t *testing.T) (*fleet.Repository, *pgxpool.Pool) {
+	t.Helper()
 
 	dsn := os.Getenv(testDatabaseURLEnv)
 	if dsn == "" {
@@ -80,7 +88,7 @@ func newRepository(t *testing.T) *fleet.Repository {
 		t.Fatalf("apply migrations: %v", err)
 	}
 
-	return fleet.NewRepository(pool.DB())
+	return fleet.NewRepository(pool.DB()), pool.DB()
 }
 
 func spec(over func(*corefleet.TokenSpec)) corefleet.TokenSpec {

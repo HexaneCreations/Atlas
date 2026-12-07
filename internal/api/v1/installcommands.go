@@ -48,18 +48,20 @@ type CreateInstallCommandResponse struct {
 // InstallCommandResponse is one install code as listed. It has no code
 // field by design.
 type InstallCommandResponse struct {
-	ID             string     `json:"id"`
-	NodeID         string     `json:"node_id"`
-	Environment    string     `json:"environment"`
-	CreatedBy      string     `json:"created_by"`
-	Status         string     `json:"status"`
-	CreatedAt      time.Time  `json:"created_at"`
-	ExpiresAt      time.Time  `json:"expires_at"`
-	RevokedAt      *time.Time `json:"revoked_at,omitempty"`
-	RevokedBy      string     `json:"revoked_by,omitempty"`
-	RedeemedAt     *time.Time `json:"redeemed_at,omitempty"`
-	RedeemedPeerID string     `json:"redeemed_peer_id,omitempty"`
-	RedeemedIP     string     `json:"redeemed_ip,omitempty"`
+	ID          string `json:"id"`
+	NodeID      string `json:"node_id"`
+	Environment string `json:"environment"`
+	CreatedBy   string `json:"created_by"`
+	// CreatedByUsername is absent when the creating user no longer exists.
+	CreatedByUsername string     `json:"created_by_username,omitempty"`
+	Status            string     `json:"status"`
+	CreatedAt         time.Time  `json:"created_at"`
+	ExpiresAt         time.Time  `json:"expires_at"`
+	RevokedAt         *time.Time `json:"revoked_at,omitempty"`
+	RevokedBy         string     `json:"revoked_by,omitempty"`
+	RedeemedAt        *time.Time `json:"redeemed_at,omitempty"`
+	RedeemedPeerID    string     `json:"redeemed_peer_id,omitempty"`
+	RedeemedIP        string     `json:"redeemed_ip,omitempty"`
 }
 
 // ListInstallCommandsResponse is every install code, newest first.
@@ -89,7 +91,8 @@ type RedeemInstallCodeResponse struct {
 func presentInstallCode(c fleet.InstallCode, now time.Time) InstallCommandResponse {
 	return InstallCommandResponse{
 		ID: c.ID, NodeID: c.NodeID, Environment: c.Environment, CreatedBy: c.CreatedBy,
-		Status: c.Status(now), CreatedAt: c.CreatedAt, ExpiresAt: c.ExpiresAt,
+		CreatedByUsername: c.CreatedByUsername,
+		Status:            c.Status(now), CreatedAt: c.CreatedAt, ExpiresAt: c.ExpiresAt,
 		RevokedAt: c.RevokedAt, RevokedBy: c.RevokedBy,
 		RedeemedAt: c.RedeemedAt, RedeemedPeerID: c.RedeemedPeerID, RedeemedIP: c.RedeemedIP,
 	}

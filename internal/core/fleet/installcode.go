@@ -123,17 +123,20 @@ func (s InstallCodeSpec) TTL() (time.Duration, error) {
 // InstallCode is a stored install code as an operator sees it. It never
 // carries the code itself.
 type InstallCode struct {
-	ID             string
-	NodeID         string
-	Environment    string
-	CreatedBy      string
-	CreatedAt      time.Time
-	ExpiresAt      time.Time
-	RevokedAt      *time.Time
-	RevokedBy      string
-	RedeemedAt     *time.Time
-	RedeemedPeerID string
-	RedeemedIP     string
+	ID          string
+	NodeID      string
+	Environment string
+	CreatedBy   string
+	// CreatedByUsername is the creator's current username, or empty when
+	// that user no longer exists.
+	CreatedByUsername string
+	CreatedAt         time.Time
+	ExpiresAt         time.Time
+	RevokedAt         *time.Time
+	RevokedBy         string
+	RedeemedAt        *time.Time
+	RedeemedPeerID    string
+	RedeemedIP        string
 }
 
 // Status derives the code's state at now.

@@ -17,13 +17,17 @@ import (
 // With 128 random bits a single collision is already implausible.
 const nodeIDAttempts = 3
 
-const installCodeColumns = `id, node_id, environment, created_by, created_at, expires_at,
+// The creator's username is looked up rather than stored, so a rename shows
+// everywhere; it is empty once the user no longer exists.
+const installCodeColumns = `id, node_id, environment, created_by,
+	COALESCE((SELECT u.username FROM users u WHERE u.id = install_codes.created_by), ''),
+	created_at, expires_at,
 	revoked_at, COALESCE(revoked_by, ''), redeemed_at, COALESCE(redeemed_peer_id, ''),
 	COALESCE(host(redeemed_ip), '')`
 
 func scanInstallCode(row pgx.Row) (corefleet.InstallCode, error) {
 	var c corefleet.InstallCode
-	err := row.Scan(&c.ID, &c.NodeID, &c.Environment, &c.CreatedBy, &c.CreatedAt, &c.ExpiresAt,
+	err := row.Scan(&c.ID, &c.NodeID, &c.Environment, &c.CreatedBy, &c.CreatedByUsername, &c.CreatedAt, &c.ExpiresAt,
 		&c.RevokedAt, &c.RevokedBy, &c.RedeemedAt, &c.RedeemedPeerID, &c.RedeemedIP)
 	return c, err
 }

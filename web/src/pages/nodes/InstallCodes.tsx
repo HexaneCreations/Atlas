@@ -92,7 +92,9 @@ export function InstallCodesPanel() {
                     <td className="px-3 py-2">
                       <Badge tone={STATUS_TONE[c.status]}>{c.status}</Badge>
                     </td>
-                    <td className="px-3 py-2 text-xs text-text-muted">{c.created_by}</td>
+                    <td className="px-3 py-2 text-xs text-text-muted" title={c.created_by}>
+                      {c.created_by_username ?? <span className="italic">deleted user</span>}
+                    </td>
                     <td className="px-3 py-2 text-xs text-text-muted">{formatDateTime(c.expires_at)}</td>
                     <td className="px-3 py-2 text-right">
                       {c.status === "pending" ? (

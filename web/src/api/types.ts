@@ -1136,6 +1136,8 @@ export interface InstallCommand {
   node_id: string;
   environment: string;
   created_by: string;
+  /** Absent when the creating user no longer exists. */
+  created_by_username?: string;
   status: InstallCodeStatus;
   created_at: string;
   expires_at: string;
