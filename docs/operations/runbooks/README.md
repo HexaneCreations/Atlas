@@ -68,6 +68,39 @@ succeeded anywhere** — the checksum will reject it.
 3. Verify: `/readyz` is healthy and `/api/v1/system/info` reports the expected
    version.
 
+**On the production host, after a failed deploy.** The deploy job never rolls back
+by itself, because a migration may already have run. Go back one release only:
+that is all the compatibility rule covers.
+
+1. Save the evidence first. Recreating a container deletes its logs.
+   ```bash
+   cd /root/atlas && umask 077
+   docker logs atlas-server > /root/atlas-server-failed.log 2>&1
+   docker logs --tail 500 atlas-postgres-prod > /root/atlas-postgres-failed.log 2>&1
+   ```
+2. Read both files. If Postgres is down or the disk is full, stop here and use
+   [disk-space.md](disk-space.md); a rollback does not fix either. If the last
+   migration line in the atlas-server log is `applying migration` with no
+   `migration applied` after it, and the container is still running, wait for it.
+3. See which migrations ran, and check that they suit the previous release:
+   ```bash
+   docker exec atlas-postgres-prod psql -U atlas -d atlas -c \
+     "SELECT version, name, applied_at FROM atlas_schema_migrations ORDER BY version DESC LIMIT 5"
+   ```
+   Never edit or delete rows in this table.
+4. Start the previous release. Postgres is not touched.
+   ```bash
+   PREV=vX.Y.Z   # the release that was running before, with the leading v
+   export ATLAS_SERVER_IMAGE=ghcr.io/hexanecreations/atlas-server:$PREV
+   export ATLAS_UI_IMAGE=ghcr.io/hexanecreations/atlas-ui:$PREV
+   docker compose -f docker-compose.prod.yml up -d --no-deps atlas-server atlas-ui
+   ```
+5. Verify that the status is `healthy` and both images carry the previous tag:
+   ```bash
+   docker exec atlas-ui wget -qO- http://atlas-server:8080/readyz
+   docker ps --filter name=atlas- --format '{{.Names}} {{.Image}} {{.Status}}'
+   ```
+
 **If the newer schema genuinely broke the older version**, the migration was
 not backward-compatible — a defect in that migration. Restore from backup and
 treat it as an incident.

@@ -554,9 +554,12 @@ jobs:
             # 2 GiB free on the filesystem holding the Postgres volume, the
             # deploy stops here, the running release keeps serving, and no
             # migration is applied. See docs/operations/runbooks/disk-space.md.
-            PG_VOLUME_DIR=$(docker volume inspect -f '{{ .Mountpoint }}' atlas-postgres-data-prod 2>/dev/null || echo /var/lib/docker)
+            if ! PG_VOLUME_DIR=$(docker volume inspect -f '{{ .Mountpoint }}' atlas-postgres-data-prod); then
+              echo "Docker volume atlas-postgres-data-prod not found, so free space cannot be checked; not deploying." >&2
+              exit 1
+            fi
             FREE_BYTES=$(df -Pk "$PG_VOLUME_DIR" | awk 'NR == 2 { printf "%.0f", $4 * 1024 }')
-            if [ "$FREE_BYTES" -lt 2147483648 ]; then
+            if [ "${FREE_BYTES:-0}" -lt 2147483648 ]; then
               echo "Only $FREE_BYTES bytes free under $PG_VOLUME_DIR (need 2 GiB); not deploying. Free space first: docs/operations/runbooks/disk-space.md" >&2
               exit 1
             fi
@@ -760,16 +763,118 @@ jobs:
             cat postgres-certs/system-ca-bundle.crt postgres-certs/ca.crt > postgres-certs/combined-ca-bundle.crt
             chmod 0444 postgres-certs/combined-ca-bundle.crt
 
-            docker compose -f docker-compose.prod.yml up -d
-
-            # Old Atlas images are pruned only once the new atlas-server has
-            # stayed up for 30 seconds, and a failed prune never fails a
-            # deploy that already succeeded. Keeps this release and the one
-            # before it (see deploy/ops/prune-images.sh).
-            chmod 0750 deploy/ops/*.sh
-            sleep 30
-            if [ "$(docker inspect -f '{{.State.Running}}' atlas-server 2>/dev/null)" = "true" ]; then
-              bash deploy/ops/prune-images.sh || echo "image prune failed (non-fatal)" >&2
-            else
-              echo "atlas-server is not running 30s after deploy; skipping image prune" >&2
+            # Container logs are never printed here: this repository's Actions
+            # logs are public.
+            if ! docker compose -f docker-compose.prod.yml up -d; then
+              echo "DEPLOY FAILED: docker compose up failed. Container status:" >&2
+              docker compose -f docker-compose.prod.yml ps -a --format 'table {{.Name}}\t{{.Status}}' >&2 || true
+              echo "On the host, run: docker logs --tail 50 atlas-server; docker logs --tail 50 atlas-postgres-prod" >&2
+              exit 1
             fi
+
+      # Fails the deploy unless the new release is really serving. It never
+      # rolls back, restarts or deletes a container: a migration may already
+      # have run. See "Roll back a release" in
+      # docs/operations/runbooks/README.md.
+      #
+      # /readyz answers 503 "unhealthy" when a critical check fails, and 200
+      # "degraded" when only a non-critical one does; degraded passes with a
+      # warning. Only the overall status and failing check names are printed,
+      # never the body or container logs: this repository's Actions logs are
+      # public.
+      #
+      # Plain ssh rather than ssh-action, which prefixes every output line, so
+      # ::warning:: and ::error:: would not become annotations.
+      - name: Verify Atlas is healthy
+        env:
+          PROD_SERVER_HOST: ${{ secrets.PROD_SERVER_HOST }}
+          PROD_SERVER_USER: ${{ secrets.PROD_SERVER_USER }}
+          PROD_SSH_PRIVATE_KEY: ${{ secrets.PROD_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          ssh_dir="$RUNNER_TEMP/verify-ssh"
+          mkdir -p "$ssh_dir"
+          trap 'rm -rf "$ssh_dir"' EXIT
+          printf '%s\n' "$PROD_SSH_PRIVATE_KEY" > "$ssh_dir/id"
+          ssh -i "$ssh_dir/id" \
+            -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+            -o UserKnownHostsFile="$ssh_dir/known_hosts" \
+            "$PROD_SERVER_USER@$PROD_SERVER_HOST" \
+            "bash -s -- $(printf '%q' "$GITHUB_REF_NAME")" <<'REMOTE'
+          set -euo pipefail
+          cd /root/atlas
+          TAG=$1
+          WHY=
+          DEGRADED=
+
+          check() {
+            local c out code status failing
+            DEGRADED=
+            for c in atlas-postgres-prod atlas-server atlas-ui; do
+              if [ "$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null)" != true ]; then
+                WHY="$c is not running"; return 1
+              fi
+            done
+            if [ "$(docker inspect -f '{{.State.Health.Status}}' atlas-postgres-prod 2>/dev/null)" != healthy ]; then
+              WHY="atlas-postgres-prod is not healthy"; return 1
+            fi
+            for c in atlas-server atlas-ui; do
+              if [ "$(docker inspect -f '{{.Config.Image}}' "$c")" != "ghcr.io/hexanecreations/$c:$TAG" ]; then
+                WHY="$c is not running $TAG"; return 1
+              fi
+            done
+            # curl, not wget: BusyBox wget drops the body of a 503, which is
+            # what names the failing check.
+            if ! out=$(docker exec atlas-ui curl -s -m 5 -w '\n%{http_code}' http://atlas-server:8080/readyz 2>/dev/null </dev/null); then
+              WHY="/readyz did not answer"; return 1
+            fi
+            code=${out##*$'\n'}
+            out=${out%$'\n'*}
+            status=$(printf '%s\n' "$out" | sed -n 's/^{"status":"\([a-z]*\)".*/\1/p')
+            failing=$(printf '%s\n' "$out" | grep -oE '"name":"[A-Za-z0-9._-]+","status":"[a-z]+"' \
+              | grep -v '"status":"healthy"$' | cut -d'"' -f4 | paste -sd, -) || true
+            case "$code:$status" in
+              200:healthy) ;;
+              200:degraded) DEGRADED=${failing:-unknown} ;;
+              *) WHY="/readyz answered HTTP $code, status ${status:-unreadable}, failing checks: ${failing:-none named}"; return 1 ;;
+            esac
+          }
+
+          # Three passes in a row, so a crash loop cannot pass on one lucky poll.
+          PASSES=0
+          END=$((SECONDS + 120))
+          while [ "$PASSES" -lt 3 ] && [ "$SECONDS" -lt "$END" ]; do
+            if check; then
+              PASSES=$((PASSES + 1))
+              echo "pass $PASSES of 3${DEGRADED:+ (degraded: $DEGRADED)}"
+            else
+              PASSES=0
+              echo "waiting: $WHY"
+            fi
+            sleep 5
+          done
+
+          if [ "$PASSES" -lt 3 ]; then
+            echo "::error title=DEPLOY FAILED::$TAG is not healthy after 2 minutes: ${WHY:-not stable yet}"
+            for c in atlas-postgres-prod atlas-server atlas-ui; do
+              docker inspect -f "$c: {{.State.Status}}, exit code {{.State.ExitCode}}, restarts {{.RestartCount}}, {{.Config.Image}}" "$c" 2>/dev/null \
+                || echo "$c: no such container"
+            done
+            echo "Nothing was rolled back or restarted. On the host, run:"
+            echo "  docker logs --tail 50 atlas-server"
+            echo "  docker logs --tail 50 atlas-postgres-prod"
+            echo "Then follow docs/operations/runbooks/README.md, Roll back a release."
+            exit 1
+          fi
+
+          if [ -n "$DEGRADED" ]; then
+            echo "::warning title=Atlas is degraded::$TAG is deployed and serving, but these checks are failing: $DEGRADED"
+          fi
+
+          # Only after a verified deploy, so a failed one keeps the previous
+          # image for a rollback. A failed prune never fails the deploy. Keeps
+          # this release and the one before it (see deploy/ops/prune-images.sh).
+          chmod 0750 deploy/ops/*.sh
+          bash deploy/ops/prune-images.sh </dev/null || echo "image prune failed (non-fatal)"
+          REMOTE
