@@ -184,32 +184,11 @@ func TestOneSlowSubscriberDoesNotAffectAnother(t *testing.T) {
 	}
 	defer fast.Close()
 
-	const n = 50
-	received := make(chan int, 1)
-	go func() {
-		count := 0
-		for range fast.C {
-			count++
-			if count == n {
-				break
-			}
-		}
-		received <- count
-	}()
-
-	for range n {
+	// Receiving each event before publishing the next keeps the fast queue
+	// from ever filling, however slowly this test is scheduled.
+	for range 50 {
 		bus.Publish(context.Background(), eventbus.Event{Topic: "test.event.fired"})
-		// Let the fast consumer drain, so its queue never fills.
-		time.Sleep(time.Millisecond)
-	}
-
-	select {
-	case got := <-received:
-		if got != n {
-			t.Errorf("fast subscriber received %d events, want %d", got, n)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatalf("fast subscriber starved; it got only %d of %d", n-int(slow.Dropped()), n)
+		recv(t, fast)
 	}
 
 	if slow.Dropped() == 0 {
