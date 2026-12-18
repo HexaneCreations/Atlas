@@ -139,6 +139,18 @@ func Apply(m Monitor, c Counters, r Result, probeOffline bool, now time.Time) (C
 	return next, beat, event
 }
 
+// Unreadable is c after a check that could not run because the stored
+// credentials cannot be decrypted: unknown, with no streak or outage left to
+// resume, since nothing is known about the time in between.
+func Unreadable(c Counters, now time.Time) Counters {
+	next := c
+	next.Status, next.ConsecutiveFailures, next.ConsecutiveSuccesses, next.DownSince = StatusUnknown, 0, 0, nil
+	if c.Status != StatusUnknown {
+		next.StatusSince = now
+	}
+	return next
+}
+
 func code(r Result) *int {
 	if r.StatusCode == 0 {
 		return nil

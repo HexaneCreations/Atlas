@@ -66,8 +66,9 @@ var (
 	bearerPattern = regexp.MustCompile(`(?i)(bearer|basic|token)\s+([A-Za-z0-9\-._~+/=]{8,})`)
 
 	// urlCredentialPattern covers credentials embedded in a URL's userinfo,
-	// e.g. postgres://user:secret@host/db.
-	urlCredentialPattern = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@]+):([^\s@/]+)@`)
+	// e.g. postgres://user:secret@host/db. The user name may be empty, as
+	// in redis://:secret@host.
+	urlCredentialPattern = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@]*):([^\s@/]+)@`)
 )
 
 // String returns s with every recognised credential value replaced by

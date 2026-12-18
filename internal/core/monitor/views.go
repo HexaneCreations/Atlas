@@ -22,6 +22,16 @@ type View struct {
 	Live Live
 }
 
+// CurrentStatus is the status to show at now. For a website it is the last
+// one recorded. An active database monitor whose last result is older than
+// [Monitor.FreshFor] is unknown: nothing recent supports an up or a down.
+func (v View) CurrentStatus(now time.Time) Status {
+	if v.Type.Database() && v.Active && (v.Live.LastCheckAt == nil || now.Sub(*v.Live.LastCheckAt) > v.FreshFor()) {
+		return StatusUnknown
+	}
+	return v.Live.Status
+}
+
 // Heartbeat is one stored check.
 type Heartbeat struct {
 	Time       time.Time

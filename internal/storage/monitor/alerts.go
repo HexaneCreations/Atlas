@@ -48,7 +48,7 @@ func (r *Repository) SetMonitorChannels(ctx context.Context, monitorID string, i
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var locked string
-	err = tx.QueryRow(ctx, `SELECT id FROM monitors WHERE id = $1 FOR UPDATE`, monitorID).Scan(&locked)
+	err = tx.QueryRow(ctx, `SELECT id FROM monitors WHERE id = $1 AND type = ANY($2) FOR UPDATE`, monitorID, r.types).Scan(&locked)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, notFound(op, monitorID)
 	}
@@ -107,9 +107,10 @@ func (r *Repository) MonitorInfo(ctx context.Context, monitorID string) (name, h
 func (r *Repository) ListEvalMonitors(ctx context.Context) ([]corenotification.EvalMonitor, error) {
 	const op = "monitor.Repository.ListEvalMonitors"
 	rows, err := r.pool.Query(ctx, `
-		SELECT m.id, m.active, m.alerts_muted_until, s.status, s.status_since, s.down_since, s.last_failure,
+		SELECT m.id, m.type, m.interval_seconds, m.retry_interval_seconds, m.timeout_seconds, s.last_check_at, m.active, m.alerts_muted_until, s.status, s.status_since, s.down_since, s.last_failure,
 			s.last_status_code, s.last_response_ms, m.cert_notify, m.cert_warn_days, m.cert_crit_days, s.cert_expires_at
-		FROM monitors m JOIN monitor_status s ON s.monitor_id = m.id ORDER BY m.id`)
+		FROM monitors m JOIN monitor_status s ON s.monitor_id = m.id
+		WHERE m.type = ANY($1) ORDER BY m.id`, r.types)
 	if err != nil {
 		return nil, errs.Wrap(err, errs.CodeUnavailable, "could not list monitors").WithOp(op)
 	}
@@ -117,11 +118,14 @@ func (r *Repository) ListEvalMonitors(ctx context.Context) ([]corenotification.E
 	out := []corenotification.EvalMonitor{}
 	for rows.Next() {
 		var m corenotification.EvalMonitor
-		if err := rows.Scan(&m.MonitorID, &m.Active, &m.AlertsMutedUntil, &m.Status, &m.StatusSince, &m.DownSince,
+		var cfg coremonitor.Monitor
+		if err := rows.Scan(&m.MonitorID, &cfg.Type, &cfg.IntervalSeconds, &cfg.RetryIntervalSeconds, &cfg.TimeoutSeconds,
+			&m.LastCheckAt, &m.Active, &m.AlertsMutedUntil, &m.Status, &m.StatusSince, &m.DownSince,
 			&m.LastFailure, &m.LastStatusCode, &m.LastResponseMS, &m.CertNotify, &m.CertWarnDays, &m.CertCritDays,
 			&m.CertExpiresAt); err != nil {
 			return nil, errs.Wrap(err, errs.CodeInternal, "could not read a monitor").WithOp(op)
 		}
+		m.Database, m.FreshFor = cfg.Type.Database(), cfg.FreshFor()
 		out = append(out, m)
 	}
 	if err := rows.Err(); err != nil {

@@ -14,7 +14,8 @@ type Due struct {
 	Secret   Secret
 	Counters Counters
 	// SecretUnreadable: the stored secret cannot be decrypted (a different
-	// key, or none configured). The check is skipped, not failed.
+	// key, or none configured). The check is skipped, not failed: a website
+	// keeps its status, a database monitor turns unknown.
 	SecretUnreadable bool
 }
 
@@ -194,6 +195,10 @@ func (s *Scheduler) lease() time.Duration {
 func (s *Scheduler) check(ctx context.Context, d Due) {
 	m := d.Monitor
 	log := s.o.Logger.With(slog.String("monitor_id", m.ID), slog.String("host", Host(m.URL)))
+	if d.SecretUnreadable && m.Type.Database() {
+		s.recordUnreadable(ctx, d, log)
+		return
+	}
 	if d.SecretUnreadable {
 		log.ErrorContext(ctx, "website check skipped: the monitor's secret cannot be decrypted with the configured key")
 		if err := s.o.Store.Reschedule(ctx, m.ID, s.o.Now().Add(time.Duration(m.IntervalSeconds)*time.Second)); err != nil {
@@ -238,6 +243,17 @@ func (s *Scheduler) check(ctx context.Context, d Due) {
 	}
 	log.Log(ctx, level, "website check", slog.String("status", string(next.Status)),
 		slog.String("failure", string(r.Failure)), slog.Int("status_code", r.StatusCode))
+}
+
+func (s *Scheduler) recordUnreadable(ctx context.Context, d Due, log *slog.Logger) {
+	log.ErrorContext(ctx, "database check skipped: the monitor's credentials cannot be decrypted with the configured key; its status is unknown")
+	now := s.o.Now()
+	if err := s.o.Store.RecordCheck(ctx, CheckRecord{
+		MonitorID: d.Monitor.ID, At: now, Counters: Unreadable(d.Counters, now), Heartbeat: StatusUnknown,
+		Result: Result{Failure: FailureCredentials}, NextCheckAt: now.Add(time.Duration(d.Monitor.IntervalSeconds) * time.Second),
+	}); err != nil {
+		log.ErrorContext(ctx, "could not record a skipped database check", slog.String("error", err.Error()))
+	}
 }
 
 func (s *Scheduler) prune(ctx context.Context) {

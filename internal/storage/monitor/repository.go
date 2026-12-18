@@ -24,14 +24,29 @@ import (
 // Repository reads and writes the monitor tables. Secrets are sealed with
 // key, bound to the monitor id; a nil key refuses to store a secret rather
 // than keeping plaintext.
+//
+// A repository sees only monitors of its own types; one of any other type
+// is not found, not listed and never claimed for a check. That keeps a
+// website endpoint from reading or changing a database monitor, and a
+// release from checking a type it does not know as if it were a website.
 type Repository struct {
-	pool *pgxpool.Pool
-	key  *secretbox.Key
+	pool  *pgxpool.Pool
+	key   *secretbox.Key
+	types []string
 }
 
-// NewRepository builds a repository over a started pool.
+// NewRepository builds a repository of website monitors over a started pool.
 func NewRepository(pool *pgxpool.Pool, key *secretbox.Key) *Repository {
-	return &Repository{pool: pool, key: key}
+	return &Repository{pool: pool, key: key, types: []string{string(coremonitor.TypeHTTP)}}
+}
+
+// ForTypes is r over the monitors of types instead.
+func (r *Repository) ForTypes(types ...coremonitor.Type) *Repository {
+	out := &Repository{pool: r.pool, key: r.key, types: make([]string, 0, len(types))}
+	for _, t := range types {
+		out.types = append(out.types, string(t))
+	}
+	return out
 }
 
 // errNoKey means a secret was sent but no encryption key is configured.
@@ -94,14 +109,14 @@ func pgConstraint(err error) string {
 	return ""
 }
 
-const monitorColumns = `m.id, m.name, m.url, m.method, m.interval_seconds, m.retries, m.retry_interval_seconds,
+const monitorColumns = `m.id, m.type, m.name, m.url, m.method, m.interval_seconds, m.retries, m.retry_interval_seconds,
 	m.timeout_seconds, m.max_redirects, m.accepted_status, m.body_encoding, COALESCE(m.keyword, ''),
 	m.recovery_successes, m.cert_notify, m.cert_warn_days, m.cert_crit_days, COALESCE(m.group_id, ''),
 	m.description, m.tags, m.active, m.alerts_muted_until, m.auth_type, m.header_names,
 	m.secret_ciphertext IS NOT NULL, m.created_at, m.created_by, m.updated_at, m.updated_by`
 
 func monitorDest(m *coremonitor.Monitor, method, bodyEncoding, authType *string) []any {
-	return []any{&m.ID, &m.Name, &m.URL, method, &m.IntervalSeconds, &m.Retries, &m.RetryIntervalSeconds,
+	return []any{&m.ID, &m.Type, &m.Name, &m.URL, method, &m.IntervalSeconds, &m.Retries, &m.RetryIntervalSeconds,
 		&m.TimeoutSeconds, &m.MaxRedirects, &m.AcceptedStatus, bodyEncoding, &m.Keyword,
 		&m.RecoverySuccesses, &m.CertNotify, &m.CertWarnDays, &m.CertCritDays, &m.GroupID,
 		&m.Description, &m.Tags, &m.Active, &m.AlertsMutedUntil, authType, &m.HeaderNames,
@@ -156,7 +171,7 @@ func writeError(op string, err error) error {
 // GetMonitor returns one monitor with its live state.
 func (r *Repository) GetMonitor(ctx context.Context, monitorID string) (coremonitor.View, error) {
 	const op = "monitor.Repository.GetMonitor"
-	v, err := scanView(r.pool.QueryRow(ctx, viewQuery+` WHERE m.id = $1`, monitorID))
+	v, err := scanView(r.pool.QueryRow(ctx, viewQuery+` WHERE m.id = $1 AND m.type = ANY($2)`, monitorID, r.types))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return coremonitor.View{}, notFound(op, monitorID)
 	}
@@ -176,7 +191,7 @@ func (r *Repository) StoredMonitor(ctx context.Context, monitorID string) (corem
 	var keyID *string
 	dest := append(monitorDest(&m, &method, &bodyEncoding, &authType), &ciphertext, &keyID)
 	err := r.pool.QueryRow(ctx, `SELECT `+monitorColumns+`, m.secret_ciphertext, m.secret_key_id
-		FROM monitors m WHERE m.id = $1`, monitorID).Scan(dest...)
+		FROM monitors m WHERE m.id = $1 AND m.type = ANY($2)`, monitorID, r.types).Scan(dest...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return coremonitor.Monitor{}, coremonitor.Secret{}, notFound(op, monitorID)
 	}
@@ -192,13 +207,14 @@ func (r *Repository) StoredMonitor(ctx context.Context, monitorID string) (corem
 	return m, secret, nil
 }
 
-// ListMonitors returns every monitor with its live state, by group
+// ListMonitors returns every monitor of r's types with its live state, by group
 // position, then name.
 func (r *Repository) ListMonitors(ctx context.Context) ([]coremonitor.View, error) {
 	const op = "monitor.Repository.ListMonitors"
 	rows, err := r.pool.Query(ctx, viewQuery+`
 		LEFT JOIN monitor_groups g ON g.id = m.group_id
-		ORDER BY g.position NULLS LAST, g.name NULLS LAST, lower(m.name), m.id`)
+		WHERE m.type = ANY($1)
+		ORDER BY g.position NULLS LAST, g.name NULLS LAST, lower(m.name), m.id`, r.types)
 	if err != nil {
 		return nil, errs.Wrap(err, errs.CodeUnavailable, "could not list monitors").WithOp(op)
 	}
@@ -237,10 +253,11 @@ func (r *Repository) CreateMonitor(ctx context.Context, m coremonitor.Monitor, s
 		INSERT INTO monitors (id, name, url, method, interval_seconds, retries, retry_interval_seconds, timeout_seconds,
 			max_redirects, accepted_status, body_encoding, keyword, recovery_successes, cert_notify, cert_warn_days,
 			cert_crit_days, group_id, description, tags, active, auth_type, header_names, secret_ciphertext,
-			secret_key_id, created_by, updated_by)
+			secret_key_id, created_by, updated_by, type)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''), $13, $14, $15, $16, NULLIF($17, ''),
-			$18, $19, $20, $21, $22, $23, $24, $25, $25)`,
-		append(append(monitorArgs(m), sealedArgs(sealed)...), by)...); err != nil {
+			$18, $19, $20, $21, $22, $23, $24, $25, $25,
+			COALESCE(NULLIF($26, ''), 'http'))`,
+		append(append(monitorArgs(m), sealedArgs(sealed)...), by, string(m.Type))...); err != nil {
 		return coremonitor.View{}, writeError(op, err)
 	}
 	if _, err := tx.Exec(ctx, `
@@ -306,7 +323,7 @@ func (r *Repository) UpdateMonitor(ctx context.Context, monitorID string, apply 
 	var keyID *string
 	dest := append(monitorDest(&stored, &method, &bodyEncoding, &authType), &ciphertext, &keyID)
 	err = tx.QueryRow(ctx, `SELECT `+monitorColumns+`, m.secret_ciphertext, m.secret_key_id
-		FROM monitors m WHERE m.id = $1 FOR UPDATE`, monitorID).Scan(dest...)
+		FROM monitors m WHERE m.id = $1 AND m.type = ANY($2) FOR UPDATE`, monitorID, r.types).Scan(dest...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return coremonitor.View{}, notFound(op, monitorID)
 	}
@@ -379,7 +396,7 @@ func (r *Repository) SetMonitorActive(ctx context.Context, monitorID string, act
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var was bool
-	err = tx.QueryRow(ctx, `SELECT active FROM monitors WHERE id = $1 FOR UPDATE`, monitorID).Scan(&was)
+	err = tx.QueryRow(ctx, `SELECT active FROM monitors WHERE id = $1 AND type = ANY($2) FOR UPDATE`, monitorID, r.types).Scan(&was)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return coremonitor.View{}, notFound(op, monitorID)
 	}
@@ -420,7 +437,7 @@ func (r *Repository) DeleteMonitor(ctx context.Context, monitorID string) error 
 		return errs.Wrap(err, errs.CodeUnavailable, "could not begin deleting the monitor").WithOp(op)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	tag, err := tx.Exec(ctx, `DELETE FROM monitors WHERE id = $1`, monitorID)
+	tag, err := tx.Exec(ctx, `DELETE FROM monitors WHERE id = $1 AND type = ANY($2)`, monitorID, r.types)
 	if err != nil {
 		return errs.Wrap(err, errs.CodeUnavailable, "could not delete the monitor").WithOp(op)
 	}

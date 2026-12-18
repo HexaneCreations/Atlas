@@ -18,7 +18,8 @@ func (r *Repository) SpreadOverdue(ctx context.Context, maxSpread time.Duration)
 		UPDATE monitor_status s
 		SET next_check_at = now() + make_interval(secs => random() * LEAST(m.interval_seconds, $1::float8))
 		FROM monitors m
-		WHERE m.id = s.monitor_id AND m.active AND s.next_check_at < now()`, maxSpread.Seconds())
+		WHERE m.id = s.monitor_id AND m.active AND m.type = ANY($2) AND s.next_check_at < now()`,
+		maxSpread.Seconds(), r.types)
 	if err != nil {
 		return 0, errs.Wrap(err, errs.CodeUnavailable, "could not reschedule overdue checks").WithOp(op)
 	}
@@ -32,7 +33,7 @@ func (r *Repository) ClaimDue(ctx context.Context, limit int, lease time.Duratio
 	rows, err := r.pool.Query(ctx, `
 		WITH due AS (
 			SELECT s.monitor_id FROM monitor_status s JOIN monitors m ON m.id = s.monitor_id
-			WHERE m.active AND s.next_check_at <= now()
+			WHERE m.active AND m.type = ANY($3) AND s.next_check_at <= now()
 			ORDER BY s.next_check_at
 			LIMIT $1
 			FOR UPDATE OF s SKIP LOCKED
@@ -41,7 +42,7 @@ func (r *Repository) ClaimDue(ctx context.Context, limit int, lease time.Duratio
 		FROM due WHERE s.monitor_id = due.monitor_id
 		RETURNING s.monitor_id, s.status, s.consecutive_failures, s.consecutive_successes, s.status_since, s.down_since,
 			s.last_check_at, s.cert_expires_at`,
-		limit, lease.Seconds())
+		limit, lease.Seconds(), r.types)
 	if err != nil {
 		return nil, errs.Wrap(err, errs.CodeUnavailable, "could not claim due checks").WithOp(op)
 	}

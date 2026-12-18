@@ -1,6 +1,7 @@
 # Service health checks for Postgres and Redis (plan)
 
-Status: proposal, waiting for approval. Nothing is implemented.
+Status: replaced on 2026-12-18 by central Postgres and Redis monitoring from atlas-server. The agent-based
+design below was not implemented.
 Date: 2026-12-16. Code references are to `8dce822`.
 
 ## Summary

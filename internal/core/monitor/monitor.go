@@ -17,6 +17,20 @@ import (
 	"github.com/hexane/atlas/internal/platform/safehttp"
 )
 
+// Type is what kind of endpoint a monitor checks.
+type Type string
+
+const (
+	TypeHTTP     Type = "http"
+	TypePostgres Type = "postgres"
+	TypeRedis    Type = "redis"
+)
+
+// Database reports whether t is a database type. Database monitors are held
+// to stricter rules than websites: a result that is too old, or that could
+// not be obtained, is unknown rather than the last status.
+func (t Type) Database() bool { return t == TypePostgres || t == TypeRedis }
+
 // Method is the HTTP method a check sends.
 type Method string
 
@@ -72,6 +86,9 @@ const (
 	FailureRedirect   Failure = "redirect"
 	// FailureBlocked: the URL resolved to an address the guard refuses.
 	FailureBlocked Failure = "blocked"
+	// FailureCredentials: a database monitor's stored credentials cannot be
+	// decrypted, so nothing was checked. Its status is then unknown.
+	FailureCredentials Failure = "credentials"
 )
 
 // network reports whether f says nothing about the site itself when the
@@ -100,6 +117,7 @@ const (
 // Monitor is a monitor's stored configuration, without its secret.
 type Monitor struct {
 	ID                   string
+	Type                 Type
 	Name                 string
 	URL                  string
 	Method               Method
@@ -137,11 +155,21 @@ type Monitor struct {
 // Defaults fills every unset field of a new monitor's configuration.
 func Defaults() Monitor {
 	return Monitor{
-		Method: MethodGet, IntervalSeconds: 60, Retries: 3, RetryIntervalSeconds: 60, TimeoutSeconds: 30,
+		Type: TypeHTTP, Method: MethodGet, IntervalSeconds: 60, Retries: 3, RetryIntervalSeconds: 60, TimeoutSeconds: 30,
 		MaxRedirects: 10, AcceptedStatus: []string{"200-299"}, BodyEncoding: BodyJSON, RecoverySuccesses: 1,
 		CertNotify: true, CertWarnDays: 14, CertCritDays: 3, Active: true, AuthType: AuthNone,
 		Tags: []string{}, HeaderNames: []string{},
 	}
+}
+
+// staleIntervals is how many check intervals a database monitor's last
+// result stays meaningful for.
+const staleIntervals = 3
+
+// FreshFor is how long after a check its result still describes the
+// endpoint, for the types that hold results to an age (see [Type.Database]).
+func (m Monitor) FreshFor() time.Duration {
+	return time.Duration(staleIntervals*max(m.IntervalSeconds, m.RetryIntervalSeconds)+m.TimeoutSeconds) * time.Second
 }
 
 func invalid(field, format string, args ...any) error {

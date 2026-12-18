@@ -34,6 +34,8 @@ func TestStringRedactsCredentials(t *testing.T) {
 		{"authorization bearer", `curl -H "Authorization: Bearer eyJhbGciOiJIUzI1"`, "eyJhbGciOiJIUzI1"},
 		{"basic auth header", `curl -H "Authorization: Basic dXNlcjpwYXNz"`, "dXNlcjpwYXNz"},
 		{"url userinfo", "psql postgres://atlas:dbpassword@db.internal:5432/atlas", "dbpassword"},
+		{"url password without a user", "redis-cli -u redis://:cachepassword@cache.internal:6379/0", "cachepassword"},
+		{"url password without a user, tls", "svc rediss://:cachepassword@cache.internal:6380", "cachepassword"},
 		{"private-key", "svc --private-key=MIIEvQIBADANBg", "MIIEvQIBADANBg"},
 		{"aws secret", "aws --aws-secret-access-key=wJalrXUtnFEMI", "wJalrXUtnFEMI"},
 		{"passphrase", "svc --passphrase=letmein", "letmein"},

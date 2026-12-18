@@ -8,11 +8,18 @@ import (
 	"time"
 )
 
-// EvalMonitor is what the evaluator needs of one website monitor: its
+// EvalMonitor is what the evaluator needs of one monitor: its
 // alerting settings and the prober's current verdict. Down already has the
 // monitor's retries applied, and up its recovery successes.
 type EvalMonitor struct {
-	MonitorID        string
+	MonitorID string
+	// Database marks a database monitor. Only its alert state is held to the
+	// age of the check result behind it (LastCheckAt, FreshFor); a website's
+	// last verdict stands until the next one.
+	Database    bool
+	LastCheckAt *time.Time
+	// FreshFor is how long after LastCheckAt the result still counts.
+	FreshFor         time.Duration
 	Active           bool
 	AlertsMutedUntil *time.Time
 	// Status is the prober's: unknown, up, pending or down.
@@ -28,7 +35,22 @@ type EvalMonitor struct {
 	CertExpiresAt  *time.Time
 }
 
-// MonitorSource lists every website monitor for evaluation.
+// gap reports whether nothing current is known about a database monitor:
+// the probe is offline, the last check could not judge it, or its result is
+// too old. A website never has one.
+func (m EvalMonitor) gap(offline bool, now time.Time) bool {
+	return m.Database && (offline || m.Status == monitorStatusUnknown || m.LastCheckAt == nil ||
+		now.Sub(*m.LastCheckAt) > m.FreshFor)
+}
+
+// decided reports whether a database monitor's alert state s already took
+// the last check result into account, so that only a newer one may move it:
+// time passing is not evidence. Never true for a website.
+func (m EvalMonitor) decided(s State) bool {
+	return m.Database && (m.LastCheckAt == nil || !m.LastCheckAt.After(s.UpdatedAt))
+}
+
+// MonitorSource lists every monitor to evaluate.
 type MonitorSource interface {
 	ListEvalMonitors(ctx context.Context) ([]EvalMonitor, error)
 }
@@ -49,7 +71,10 @@ type MonitorStateStore interface {
 }
 
 // Monitor statuses the evaluator reads.
-const monitorStatusDown = "down"
+const (
+	monitorStatusDown    = "down"
+	monitorStatusUnknown = "unknown"
+)
 
 // baselineDownSince keeps when the prober marked the monitor down, so the
 // recovery can say how long the outage lasted.
@@ -122,6 +147,15 @@ func (e *Evaluator) evaluateMonitor(ctx context.Context, rules ruleSet, m EvalMo
 		}
 	}
 
+	if m.Database {
+		// No rule is evaluated for a database monitor yet: the website ones
+		// do not apply to it.
+		if m.gap(offline, now) {
+			e.dropPending(ctx, active, now)
+		}
+		return
+	}
+
 	// The prober holds every status while it has no connectivity of its own;
 	// a down it recorded just before noticing must not page anyone either,
 	// nor may a recovery be announced from a verdict that cannot be trusted.
@@ -129,6 +163,22 @@ func (e *Evaluator) evaluateMonitor(ctx context.Context, rules ruleSet, m EvalMo
 		e.evaluateWebsiteDown(ctx, rules, m, now)
 	}
 	e.evaluateCertExpiry(ctx, rules, m, now)
+}
+
+// dropPending silently returns every pending state in active to ok, so an
+// alert cannot complete its hold across a data gap. A firing one stays: only
+// a real result may end it.
+func (e *Evaluator) dropPending(ctx context.Context, active []State, now time.Time) {
+	for _, s := range active {
+		if s.State != StatePending {
+			continue
+		}
+		next, _ := disabledReset(s, now)
+		if err := e.states.UpsertState(ctx, next); err != nil {
+			e.logger.ErrorContext(ctx, "could not drop a pending notification state after a data gap",
+				slog.String("trigger", string(s.Trigger)), slog.String("monitor_id", s.MonitorID))
+		}
+	}
 }
 
 func (e *Evaluator) evaluateWebsiteDown(ctx context.Context, rules ruleSet, m EvalMonitor, now time.Time) {
@@ -234,6 +284,13 @@ func (e *Evaluator) evaluateMonitorSubject(
 	if err != nil {
 		e.logger.ErrorContext(ctx, "could not read notification state",
 			slog.String("trigger", string(trigger)), slog.String("monitor_id", m.MonitorID))
+		return
+	}
+	// With no hold to wait for, a pending or recovering state is a transition
+	// whose notification could not be queued: retried on the next tick.
+	unfinished := found && ((current.State == StatePending && rule.ForSeconds == 0) ||
+		(current.State == StateRecovering && rule.RecoverySeconds == 0))
+	if found && !unfinished && m.decided(current) {
 		return
 	}
 	stage := func(s State) State {
