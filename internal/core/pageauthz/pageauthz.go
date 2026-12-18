@@ -52,6 +52,7 @@ const (
 	PageDisks      Page = "disks"
 	PageUsers      Page = "users"
 	PageWebsites   Page = "websites"
+	PageDatabases  Page = "databases"
 )
 
 // FleetOnlyPages have no per-node concept: a grant naming one of these must
@@ -67,16 +68,18 @@ const (
 // no per-node answer to give; the per-node narrowing that page's own
 // content gets happens one layer down, unaffected by this one.
 var FleetOnlyPages = map[Page]bool{
-	PageOverview: true,
-	PageNodes:    true,
-	PageUsers:    true,
-	PageWebsites: true,
+	PageOverview:  true,
+	PageNodes:     true,
+	PageUsers:     true,
+	PageWebsites:  true,
+	PageDatabases: true,
 }
 
 // KnownPages are every page a grant or bundle may name.
 var KnownPages = map[Page]bool{
 	PageOverview: true, PageNodes: true, PageContainers: true, PageProcesses: true,
 	PageServices: true, PageCron: true, PagePorts: true, PageDisks: true, PageUsers: true, PageWebsites: true,
+	PageDatabases: true,
 }
 
 // Audit action labels recorded in user_audit_log.detail — see

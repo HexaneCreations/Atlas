@@ -84,9 +84,15 @@ func (r *Repository) ClaimDue(ctx context.Context, limit int, lease time.Duratio
 			return nil, errs.Wrap(err, errs.CodeInternal, "could not read a claimed monitor").WithOp(op)
 		}
 		finishMonitor(&d.Monitor, method, bodyEncoding, authType)
-		var ok bool
-		d.Secret, ok = r.open(d.Monitor.ID, ciphertext, keyID)
-		d.SecretUnreadable = !ok
+		if d.Monitor.Type.Database() {
+			var ok bool
+			d.Credentials, ok = r.openCredentials(d.Monitor, ciphertext, keyID)
+			d.SecretUnreadable = !ok
+		} else {
+			var ok bool
+			d.Secret, ok = r.open(d.Monitor.ID, ciphertext, keyID)
+			d.SecretUnreadable = !ok
+		}
 		d.Counters = counters[d.Monitor.ID]
 		out = append(out, d)
 	}
@@ -115,12 +121,13 @@ func (r *Repository) RecordCheck(ctx context.Context, rec coremonitor.CheckRecor
 	c := rec.Counters
 	tag, err := tx.Exec(ctx, `
 		UPDATE monitor_status s SET status = $2, consecutive_failures = $3, consecutive_successes = $4,
-			status_since = $5, down_since = $6, next_check_at = $7, last_check_at = $8, last_status_code = $9,
+			status_since = $5, down_since = $6, next_check_at = $7,
+			last_check_at = CASE WHEN $13 THEN s.last_check_at ELSE $8 END, last_status_code = $9,
 			last_response_ms = $10, last_failure = $11, cert_expires_at = COALESCE($12, s.cert_expires_at),
 			updated_at = now()
 		FROM monitors m WHERE s.monitor_id = $1 AND m.id = s.monitor_id AND m.active`,
 		rec.MonitorID, string(c.Status), c.ConsecutiveFailures, c.ConsecutiveSuccesses, c.StatusSince, c.DownSince,
-		rec.NextCheckAt, rec.At, code, ms, string(res.Failure), rec.CertExpiresAt)
+		rec.NextCheckAt, rec.At, code, ms, string(res.Failure), rec.CertExpiresAt, rec.KeepLastCheck)
 	if err != nil {
 		return errs.Wrap(err, errs.CodeUnavailable, "could not record the check").WithOp(op)
 	}

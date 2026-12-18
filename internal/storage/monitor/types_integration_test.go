@@ -43,18 +43,13 @@ func TestMonitorTypesAreKeptApart(t *testing.T) {
 	db.Type, db.URL, db.IntervalSeconds, db.TimeoutSeconds = coremonitor.TypePostgres, "postgres://db.example.com:5432", 30, 5
 	db.RetryIntervalSeconds = 20
 	if _, err = databases.CreateMonitor(ctx, db, coremonitor.Secret{}, "alice"); code(err) != errs.CodeInvalidArgument {
-		t.Fatalf("a database monitor under today's schema: %v, want it refused", err)
+		t.Fatalf("a database monitor without credentials: %v, want it refused", err)
 	}
-	// What the databases migration will relax, on this throwaway database only.
-	for _, q := range []string{
-		`ALTER TABLE monitors DROP CONSTRAINT monitors_type_check`,
-		`ALTER TABLE monitor_heartbeats DROP CONSTRAINT monitor_heartbeats_failure_check`,
-	} {
-		if _, err = pool.Exec(ctx, q); err != nil {
-			t.Fatal(err)
-		}
+	_, creds, err := coremonitor.ParseConnString("postgres://app:" + sentinel + "@db.example.com:5432/app")
+	if err != nil {
+		t.Fatal(err)
 	}
-	orders, err := databases.CreateMonitor(ctx, db, sentinelSecret(), "alice")
+	orders, err := databases.CreateDatabase(ctx, db, creds, "alice")
 	if err != nil || orders.Type != coremonitor.TypePostgres {
 		t.Fatalf("database monitor = %q, %v", orders.Type, err)
 	}

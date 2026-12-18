@@ -89,16 +89,25 @@ func channelIDs(ctx context.Context, q queryRower, monitorID string) ([]string, 
 }
 
 // MonitorInfo implements [corenotification.MonitorInfoSource]: the name and
-// the URL's host, nothing more of the URL.
+// the URL's host, nothing more of the URL. For a database it is the stored
+// target, type://host:port, which never holds a credential.
 func (r *Repository) MonitorInfo(ctx context.Context, monitorID string) (name, host string, err error) {
 	const op = "monitor.Repository.MonitorInfo"
 	var url string
-	err = r.pool.QueryRow(ctx, `SELECT name, url FROM monitors WHERE id = $1`, monitorID).Scan(&name, &url)
+	var m coremonitor.Monitor
+	err = r.pool.QueryRow(ctx, `SELECT name, url, type FROM monitors WHERE id = $1`, monitorID).Scan(&name, &url, &m.Type)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", notFound(op, monitorID)
 	}
 	if err != nil {
 		return "", "", errs.Wrap(err, errs.CodeUnavailable, "could not read the monitor").WithOp(op)
+	}
+	if m.Type.Database() {
+		m.URL = url
+		if t, ok := coremonitor.MonitorTarget(m); ok {
+			return name, t.String(), nil
+		}
+		return name, "", nil
 	}
 	return name, coremonitor.Host(url), nil
 }
@@ -126,6 +135,11 @@ func (r *Repository) ListEvalMonitors(ctx context.Context) ([]corenotification.E
 			return nil, errs.Wrap(err, errs.CodeInternal, "could not read a monitor").WithOp(op)
 		}
 		m.Database, m.FreshFor = cfg.Type.Database(), cfg.FreshFor()
+		if m.Database && m.LastFailure != "" {
+			f := coremonitor.Failure(m.LastFailure)
+			m.FailureText = coremonitor.DatabaseFailureMessage(f)
+			m.FailureWarning = coremonitor.DatabaseFailureLevel(f) == coremonitor.LevelWarning
+		}
 		out = append(out, m)
 	}
 	if err := rows.Err(); err != nil {

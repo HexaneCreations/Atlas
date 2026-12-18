@@ -105,6 +105,9 @@ func monitorFacts(d Delivery) [][2]string {
 	}
 	x := d.Details
 	facts := [][2]string{{"Website", name}, {"Host", d.MonitorHost}}
+	if d.Trigger.SubjectKind() == SubjectDatabase {
+		facts = [][2]string{{"Database", name}, {"Address", d.MonitorHost}}
+	}
 	if x.Failure != "" {
 		facts = append(facts, [2]string{"Failure", x.Failure})
 	}

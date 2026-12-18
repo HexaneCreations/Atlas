@@ -111,7 +111,10 @@ func New(cfg *config.Config, logger *slog.Logger) (*App, error) {
 
 	incidentPipe := newIncidentPipeline(logger, pool)
 	notificationPipe := newNotificationPipeline(logger, pool, notificationKey, identity.NodeID, cfg.Collection.DefaultInterval)
-	monitorPipe := newMonitorPipeline(logger, pool, notificationKey, cfg.Monitoring)
+	monitorPipe, err := newMonitorPipeline(logger, pool, notificationKey, cfg.Monitoring)
+	if err != nil {
+		return nil, err
+	}
 	notificationPipe.probeOffline = func() bool { return monitorPipe.ProbeState().Offline }
 	if notificationKey != nil {
 		notificationTester = notificationPipe
@@ -174,6 +177,8 @@ func New(cfg *config.Config, logger *slog.Logger) (*App, error) {
 		MonitorAllowPrivateTargets: cfg.Monitoring.AllowPrivateTargets,
 		MonitorTester:              monitorPipe.Tester(),
 		MonitorAlerts:              lazyNotificationStore{pool: pool, key: notificationKey},
+		Databases:                  lazyDatabaseStore{pool: pool, key: notificationKey},
+		DatabaseTester:             monitorPipe.DatabaseTester(),
 
 		Users:          lazyUserStore{pool: pool},
 		Sessions:       lazyUserStore{pool: pool},

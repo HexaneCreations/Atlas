@@ -76,7 +76,8 @@ func TestDecideDatabase(t *testing.T) {
 
 func TestDatabaseFailureLevelsAndMessages(t *testing.T) {
 	t.Parallel()
-	all := []Failure{FailureConnect, FailureTimeout, FailureTLS, FailureAuth, FailureSaturated, FailureBlocked, FailureUnknown}
+	all := []Failure{FailureConnect, FailureTimeout, FailureTLS, FailureAuth, FailureSaturated, FailureBlocked, FailureUnknown,
+		FailureDatabaseNotFound, FailureCredentials}
 	seen := map[string]bool{}
 	for _, f := range all {
 		msg := DatabaseFailureMessage(f)
@@ -85,7 +86,7 @@ func TestDatabaseFailureLevelsAndMessages(t *testing.T) {
 		}
 		seen[msg] = true
 		want := LevelCritical
-		if f == FailureAuth {
+		if f == FailureAuth || f == FailureDatabaseNotFound {
 			want = LevelWarning
 		}
 		if got := DatabaseFailureLevel(f); got != want {
@@ -95,8 +96,14 @@ func TestDatabaseFailureLevelsAndMessages(t *testing.T) {
 	if got := DatabaseFailureMessage(FailureAuth); got != "Login failed: database is reachable, check the username and password" {
 		t.Errorf("auth message = %q", got)
 	}
-	if !strings.Contains(DatabaseFailureMessage(FailureTimeout), "10 seconds") {
+	if got := DatabaseFailureMessage(FailureDatabaseNotFound); got != "Database not found: the server is reachable, check the database name." {
+		t.Errorf("database not found message = %q", got)
+	}
+	if !strings.Contains(DatabaseFailureMessage(FailureTimeout), "if the server uses TLS, check the port") {
 		t.Errorf("timeout message = %q", DatabaseFailureMessage(FailureTimeout))
+	}
+	if DatabaseFailureLevel(FailureSaturated) != LevelCritical {
+		t.Error("too many connections must be critical")
 	}
 }
 
@@ -114,7 +121,7 @@ func TestClassifyDatabaseError(t *testing.T) {
 		{wrap(&pgconn.PgError{Code: "53300"}), FailureSaturated},
 		{wrap(&pgconn.PgError{Code: "53200"}), FailureSaturated},
 		{wrap(&pgconn.PgError{Code: "57P03"}), FailureUnknown},
-		{wrap(&pgconn.PgError{Code: "3D000"}), FailureUnknown},
+		{wrap(&pgconn.PgError{Code: "3D000"}), FailureDatabaseNotFound},
 		{wrap(&net.DNSError{Err: "no such host", IsNotFound: true}), FailureConnect},
 		{wrap(&net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}), FailureConnect},
 		{wrap(syscall.ECONNRESET), FailureConnect},

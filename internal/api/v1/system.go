@@ -146,6 +146,14 @@ type Deps struct {
 	MonitorAllowPrivateTargets bool
 	MonitorTester              MonitorTester
 	MonitorTestLimiter         *notification.TestLimiter
+	// Databases stores database monitors; nil makes their endpoints answer
+	// 503. DatabaseTester runs tests and import checks; nil answers 503
+	// there. The limiters default to [notification.NewTestLimiter]; tests
+	// and imports are limited separately.
+	Databases             DatabaseStore
+	DatabaseTester        DatabaseTester
+	DatabaseTestLimiter   *notification.TestLimiter
+	DatabaseImportLimiter *notification.TestLimiter
 	// MonitorAlerts holds per-monitor alert rules and mutes; nil makes
 	// those endpoints answer 503.
 	MonitorAlerts MonitorAlertStore
@@ -325,6 +333,12 @@ func NewHandler(deps Deps) *Handler {
 	if deps.MonitorTestLimiter == nil {
 		deps.MonitorTestLimiter = notification.NewTestLimiter(time.Now)
 	}
+	if deps.DatabaseTestLimiter == nil {
+		deps.DatabaseTestLimiter = notification.NewTestLimiter(time.Now)
+	}
+	if deps.DatabaseImportLimiter == nil {
+		deps.DatabaseImportLimiter = notification.NewTestLimiter(time.Now)
+	}
 	h := &Handler{deps: deps}
 	cfg := h.logRangeConfig()
 	h.logScans = newScanLimiter(cfg.MaxScansPerNode, cfg.MaxScansPerUser)
@@ -381,6 +395,13 @@ func (h *Handler) Mount(mux Registrar) {
 	mux.Handle("PUT "+Prefix+"/nodes/{nodeID}/alert-rules/{ruleKey}", httpx.Handler(h.SetNodeAlertRule))
 	mux.Handle("DELETE "+Prefix+"/nodes/{nodeID}/alert-rules/{ruleKey}", httpx.Handler(h.ResetNodeAlertRule))
 
+	mux.Handle("GET "+Prefix+"/databases", httpx.Handler(h.ListDatabases))
+	mux.Handle("POST "+Prefix+"/databases", httpx.Handler(h.CreateDatabase))
+	mux.Handle("POST "+Prefix+"/databases/import", httpx.Handler(h.ImportDatabases))
+	mux.Handle("GET "+Prefix+"/databases/{databaseID}", httpx.Handler(h.GetDatabase))
+	mux.Handle("PUT "+Prefix+"/databases/{databaseID}", httpx.Handler(h.UpdateDatabase))
+	mux.Handle("DELETE "+Prefix+"/databases/{databaseID}", httpx.Handler(h.DeleteDatabase))
+	mux.Handle("POST "+Prefix+"/databases/{databaseID}/test", httpx.Handler(h.TestDatabase))
 	mux.Handle("GET "+Prefix+"/monitors", httpx.Handler(h.ListMonitors))
 	mux.Handle("POST "+Prefix+"/monitors", httpx.Handler(h.CreateMonitor))
 	mux.Handle("POST "+Prefix+"/monitors/test", httpx.Handler(h.TestMonitorDraft))

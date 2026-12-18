@@ -121,13 +121,15 @@ const (
 	// node, as their subject.
 	TriggerWebsiteDown       Trigger = "website_down"
 	TriggerWebsiteCertExpiry Trigger = "website_cert_expiry"
+	// TriggerDatabaseDown has a database monitor as its subject.
+	TriggerDatabaseDown Trigger = "database_down"
 )
 
 // KnownTriggers are every trigger a rule may name.
 var KnownTriggers = map[Trigger]bool{
 	TriggerNodeDown: true, TriggerDiskPct: true, TriggerRAMPct: true,
 	TriggerContainerExit: true, TriggerContainerRestart: true, TriggerServiceFailed: true,
-	TriggerWebsiteDown: true, TriggerWebsiteCertExpiry: true,
+	TriggerWebsiteDown: true, TriggerWebsiteCertExpiry: true, TriggerDatabaseDown: true,
 }
 
 // UsesThresholds reports whether the trigger compares a percentage against
@@ -182,7 +184,7 @@ func (s RuleSpec) Validate() error {
 	if s.NodeID != "" && s.MonitorID != "" {
 		return errs.New(errs.CodeInvalidArgument, "a rule overrides one node or one monitor, not both").WithOp(op)
 	}
-	if kind := s.Trigger.SubjectKind(); (kind == SubjectMonitor && s.NodeID != "") || (kind == SubjectNode && s.MonitorID != "") {
+	if kind := s.Trigger.SubjectKind(); (kind != SubjectNode && s.NodeID != "") || (kind == SubjectNode && s.MonitorID != "") {
 		return errs.New(errs.CodeInvalidArgument, "trigger %q does not apply to that subject", s.Trigger).WithOp(op)
 	}
 	for name, v := range map[string]*int{

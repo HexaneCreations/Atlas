@@ -58,7 +58,7 @@ func TestNodeRulesReadsOnlyThatNodesOverride(t *testing.T) {
 	for _, r := range NodeRules(specs, "n1") {
 		got[r.Key] = r
 	}
-	if len(got) != len(Catalog)-2 {
+	if len(got) != len(Catalog)-3 {
 		t.Fatalf("got %d rules, want every node catalog entry", len(got))
 	}
 	if _, ok := got[TriggerWebsiteDown]; ok {

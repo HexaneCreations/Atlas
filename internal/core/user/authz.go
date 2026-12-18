@@ -70,6 +70,11 @@ const (
 	// install codes (the "Add server" flow). Held by admin and superadmin
 	// (see migrations/0023_install_codes.sql), checked fleet-wide-only.
 	PermissionFleetEnroll Permission = "fleet.enroll"
+	// PermissionDatabasesManage covers creating, changing, deleting, testing
+	// and importing database monitors, whose connection strings hold
+	// passwords. Held by superadmin only (see
+	// migrations/0028_database_monitoring.sql), checked fleet-wide-only.
+	PermissionDatabasesManage Permission = "databases.manage"
 )
 
 // FleetWide is the sentinel passed to [GrantSpec.NodeID] to mean "every

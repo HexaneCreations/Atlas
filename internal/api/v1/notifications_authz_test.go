@@ -20,7 +20,7 @@ var rolePermissions = map[string][]user.Permission{
 	user.RoleAdmin: {user.PermissionNodeRead, user.PermissionNodeLogsRead, user.PermissionFleetWrite,
 		user.PermissionUserManage, user.PermissionFleetEnroll},
 	user.RoleSuperadmin: {user.PermissionNodeRead, user.PermissionNodeLogsRead, user.PermissionFleetWrite,
-		user.PermissionUserManage, user.PermissionNotificationsManage, user.PermissionFleetEnroll},
+		user.PermissionUserManage, user.PermissionNotificationsManage, user.PermissionFleetEnroll, user.PermissionDatabasesManage},
 }
 
 // roleAuthorizer answers Require the way storage/user.Repository.HasPermission

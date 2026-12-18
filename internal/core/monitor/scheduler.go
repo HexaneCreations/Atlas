@@ -10,9 +10,11 @@ import (
 
 // Due is a claimed monitor whose check is due.
 type Due struct {
-	Monitor  Monitor
-	Secret   Secret
-	Counters Counters
+	Monitor Monitor
+	Secret  Secret
+	// Credentials are a database monitor's; a website has none.
+	Credentials Credentials
+	Counters    Counters
 	// SecretUnreadable: the stored secret cannot be decrypted (a different
 	// key, or none configured). The check is skipped, not failed: a website
 	// keeps its status, a database monitor turns unknown.
@@ -30,6 +32,9 @@ type CheckRecord struct {
 	CertEvent     *Event
 	NextCheckAt   time.Time
 	CertExpiresAt *time.Time
+	// KeepLastCheck leaves the stored last check time alone: the check said
+	// nothing about the endpoint, so its last result does not get fresher.
+	KeepLastCheck bool
 }
 
 // Store is the scheduler's persistence.
@@ -54,10 +59,17 @@ type Checker interface {
 	Check(ctx context.Context, m Monitor, s Secret) Result
 }
 
+// DatabaseChecker runs one database check; [*DatabaseProber] in production.
+type DatabaseChecker interface {
+	CheckMonitor(ctx context.Context, m Monitor, c Credentials) Result
+}
+
 // SchedulerOptions configures a [Scheduler].
 type SchedulerOptions struct {
-	Store          Store
-	Checker        Checker
+	Store   Store
+	Checker Checker
+	// Databases checks the database types; nil skips them.
+	Databases      DatabaseChecker
 	Outage         *OutageDetector
 	Logger         *slog.Logger
 	MaxConcurrent  int
@@ -199,6 +211,10 @@ func (s *Scheduler) check(ctx context.Context, d Due) {
 		s.recordUnreadable(ctx, d, log)
 		return
 	}
+	if m.Type.Database() {
+		s.checkDatabase(ctx, d, log)
+		return
+	}
 	if d.SecretUnreadable {
 		log.ErrorContext(ctx, "website check skipped: the monitor's secret cannot be decrypted with the configured key")
 		if err := s.o.Store.Reschedule(ctx, m.ID, s.o.Now().Add(time.Duration(m.IntervalSeconds)*time.Second)); err != nil {
@@ -243,6 +259,47 @@ func (s *Scheduler) check(ctx context.Context, d Due) {
 	}
 	log.Log(ctx, level, "website check", slog.String("status", string(next.Status)),
 		slog.String("failure", string(r.Failure)), slog.Int("status_code", r.StatusCode))
+}
+
+// checkDatabase runs a database check and applies [DecideDatabaseFor].
+func (s *Scheduler) checkDatabase(ctx context.Context, d Due, log *slog.Logger) {
+	m := d.Monitor
+	if s.o.Databases == nil {
+		if err := s.o.Store.Reschedule(ctx, m.ID, s.o.Now().Add(time.Duration(m.IntervalSeconds)*time.Second)); err != nil {
+			log.ErrorContext(ctx, "could not reschedule a database check", slog.String("error", err.Error()))
+		}
+		return
+	}
+	r := s.o.Databases.CheckMonitor(ctx, m, d.Credentials)
+	if ctx.Err() != nil {
+		return // shutting down: the lease expires and the check reruns
+	}
+	now := s.o.Now()
+	offline, changed := s.o.Outage.Observe(ctx, Host(m.URL), r, now)
+	if changed {
+		if offline {
+			log.WarnContext(ctx, "database probe appears to have no outbound connectivity; failures are recorded as unknown")
+		} else {
+			log.InfoContext(ctx, "database probe connectivity restored")
+		}
+	}
+	next, beat, event, wait := DecideDatabaseFor(m, d.Counters, r, offline, now)
+	if event != nil {
+		event.MonitorID = m.ID
+	}
+	rec := CheckRecord{
+		MonitorID: m.ID, At: now, Counters: next, Heartbeat: beat, Result: r, Event: event,
+		NextCheckAt: now.Add(wait), KeepLastCheck: beat == StatusUnknown,
+	}
+	if err := s.o.Store.RecordCheck(ctx, rec); err != nil {
+		log.ErrorContext(ctx, "could not record a database check", slog.String("error", err.Error()))
+		return
+	}
+	level := slog.LevelDebug
+	if event != nil {
+		level = slog.LevelInfo
+	}
+	log.Log(ctx, level, "database check", slog.String("status", string(next.Status)), slog.String("failure", string(r.Failure)))
 }
 
 func (s *Scheduler) recordUnreadable(ctx context.Context, d Due, log *slog.Logger) {

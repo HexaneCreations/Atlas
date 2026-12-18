@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
-	"fmt"
 	"net"
 	"net/netip"
 	"os"
@@ -32,8 +31,9 @@ const (
 	// DatabaseMaxConcurrent checks run at once, across all databases.
 	DatabaseMaxConcurrent = 10
 
-	// databaseStreakGap: a failure further than this after the previous one
-	// starts a new streak instead of confirming it.
+	// databaseStreakGap: with the default timing, a failure further than
+	// this after the previous one starts a new streak instead of confirming
+	// it.
 	databaseStreakGap = DatabaseRetryAfter + DatabaseTimeout + DatabaseRetryAfter
 )
 
@@ -45,6 +45,9 @@ const (
 	// FailureSaturated: the server refused for lack of connections or other
 	// resources.
 	FailureSaturated Failure = "too_many_connections"
+	// FailureDatabaseNotFound: the server answered, but the database named
+	// in the connection string does not exist (Postgres 3D000).
+	FailureDatabaseNotFound Failure = "database_not_found"
 	// FailureUnknown: any other failure, the server's own text dropped.
 	FailureUnknown Failure = "unknown"
 )
@@ -58,10 +61,11 @@ const (
 	LevelCritical AlertLevel = "critical"
 )
 
-// DatabaseFailureLevel is how serious f is: a refused login is a warning,
-// since the database itself answered; everything else is critical.
+// DatabaseFailureLevel is how serious f is: a refused login or a missing
+// database is a warning, since the server itself answered; everything else
+// is critical.
 func DatabaseFailureLevel(f Failure) AlertLevel {
-	if f == FailureAuth {
+	if f == FailureAuth || f == FailureDatabaseNotFound {
 		return LevelWarning
 	}
 	return LevelCritical
@@ -74,11 +78,15 @@ func DatabaseFailureMessage(f Failure) string {
 	case FailureConnect, FailureDNS:
 		return "Cannot reach the host: the name does not resolve, or nothing accepts connections on that port."
 	case FailureTimeout:
-		return fmt.Sprintf("The check timed out: the database did not answer within %d seconds.", int(DatabaseTimeout/time.Second))
+		return "The check timed out: the database did not answer in time; if the server uses TLS, check the port."
 	case FailureTLS:
 		return "The encrypted connection failed: TLS could not be set up, the certificate is not trusted, or the connection would not be encrypted."
 	case FailureAuth:
 		return "Login failed: database is reachable, check the username and password"
+	case FailureDatabaseNotFound:
+		return "Database not found: the server is reachable, check the database name."
+	case FailureCredentials:
+		return "The stored credentials cannot be read with the server's encryption key; enter the connection string again."
 	case FailureSaturated:
 		return "The database is refusing connections: it has too many connections or has run out of resources."
 	case FailureBlocked:
@@ -89,19 +97,26 @@ func DatabaseFailureMessage(f Failure) string {
 	return "The check failed for an unexpected reason."
 }
 
-// DecideDatabase advances a database monitor's counters by one check result
-// r at now, and says when to check next. A first failure makes it pending
-// and is checked again after [DatabaseRetryAfter]; a second consecutive
-// failure makes it down. A failure that comes more than databaseStreakGap
-// after the pending one starts a new streak: two failures far apart do not
-// confirm each other. One success brings it back up. While probeOffline,
-// a network failure changes nothing (see [Apply]).
+// DecideDatabase is [DecideDatabaseFor] with the default timing.
 func DecideDatabase(c Counters, r Result, probeOffline bool, now time.Time) (Counters, Status, *Event, time.Duration) {
-	m := Monitor{
+	return DecideDatabaseFor(DatabaseDefaults(), c, r, probeOffline, now)
+}
+
+// DecideDatabaseFor advances a database monitor's counters by one check
+// result r at now, and says when to check next, using m's interval, retry
+// interval and timeout. A first failure makes it pending and is checked
+// again after the retry interval; a second consecutive failure makes it
+// down. A failure that comes more than two retry intervals plus the timeout
+// after the pending one starts a new streak: two failures far apart do not
+// confirm each other. One success brings it back up. While probeOffline, a
+// network failure changes nothing (see [Apply]).
+func DecideDatabaseFor(m Monitor, c Counters, r Result, probeOffline bool, now time.Time) (Counters, Status, *Event, time.Duration) {
+	gap := time.Duration(2*m.RetryIntervalSeconds+m.TimeoutSeconds) * time.Second
+	m = Monitor{
 		Retries: DatabaseFailuresToDown - 1, RecoverySuccesses: 1,
-		IntervalSeconds: int(DatabaseInterval / time.Second), RetryIntervalSeconds: int(DatabaseRetryAfter / time.Second),
+		IntervalSeconds: m.IntervalSeconds, RetryIntervalSeconds: m.RetryIntervalSeconds,
 	}
-	if !r.Up && c.Status == StatusPending && (c.LastCheckAt == nil || now.Sub(*c.LastCheckAt) > databaseStreakGap) {
+	if !r.Up && c.Status == StatusPending && (c.LastCheckAt == nil || now.Sub(*c.LastCheckAt) > gap) {
 		c.ConsecutiveFailures = 0
 	}
 	next, beat, event := Apply(m, c, r, probeOffline, now)
@@ -131,6 +146,8 @@ type DatabaseCheckOptions struct {
 	// AllowUnencrypted permits sslmode disable, allow and prefer, and
 	// redis://. Without it those are refused before anything is dialed.
 	AllowUnencrypted bool
+	// Timeout bounds this check; zero uses the prober's.
+	Timeout time.Duration
 }
 
 // DatabaseProber checks Postgres and Redis endpoints: one short-lived
@@ -201,8 +218,12 @@ func (p *DatabaseProber) Check(ctx context.Context, t Target, c Credentials, o D
 	}
 	defer release()
 
+	timeout := p.timeout
+	if o.Timeout > 0 {
+		timeout = o.Timeout
+	}
 	start := time.Now()
-	deadline := start.Add(p.timeout)
+	deadline := start.Add(timeout)
 	checkCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	err := p.probe(checkCtx, t, cred)
@@ -215,7 +236,7 @@ func (p *DatabaseProber) Check(ctx context.Context, t Target, c Credentials, o D
 	// The socket deadline can fire a moment before the context's own timer,
 	// so the clock decides, not checkCtx.Err().
 	if !time.Now().Before(deadline) && ctx.Err() == nil &&
-		failure != FailureAuth && failure != FailureSaturated && failure != FailureBlocked {
+		failure != FailureAuth && failure != FailureSaturated && failure != FailureBlocked && failure != FailureDatabaseNotFound {
 		failure = FailureTimeout
 	}
 	return Result{Failure: failure}
@@ -317,6 +338,8 @@ func postgresFailure(code string) Failure {
 		// Wrong password, no pg_hba entry for this login, or no CONNECT
 		// privilege: reachable, but this login may not use it.
 		return FailureAuth
+	case code == "3D000":
+		return FailureDatabaseNotFound
 	case strings.HasPrefix(code, "53"):
 		// Insufficient resources: too many connections, out of memory or
 		// disk, configuration limit exceeded.

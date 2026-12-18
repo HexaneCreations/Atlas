@@ -72,6 +72,9 @@ type Deps struct {
 	MonitorTester              v1.MonitorTester
 	MonitorTestLimiter         *corenotification.TestLimiter
 	MonitorAlerts              v1.MonitorAlertStore
+	// Databases and DatabaseTester back the database monitoring endpoints.
+	Databases      v1.DatabaseStore
+	DatabaseTester v1.DatabaseTester
 	// Users, Sessions and Authz back human-user authentication and
 	// authorization (see internal/core/user and internal/api/v1's auth
 	// endpoints). Nil disables login entirely rather than crashing it — the
@@ -145,6 +148,8 @@ func New(deps Deps) http.Handler {
 		MonitorTester:              deps.MonitorTester,
 		MonitorTestLimiter:         deps.MonitorTestLimiter,
 		MonitorAlerts:              deps.MonitorAlerts,
+		Databases:                  deps.Databases,
+		DatabaseTester:             deps.DatabaseTester,
 
 		Users:          deps.Users,
 		Sessions:       deps.Sessions,

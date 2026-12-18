@@ -92,6 +92,7 @@ func monitorRules() map[Trigger]Rule {
 	rules := defaultRules()
 	rules[TriggerWebsiteDown] = Rule{Trigger: TriggerWebsiteDown, Enabled: true, CooldownSeconds: 1800, SendRecovery: true}
 	rules[TriggerWebsiteCertExpiry] = Rule{Trigger: TriggerWebsiteCertExpiry, Enabled: true, CooldownSeconds: 1800, SendRecovery: true}
+	rules[TriggerDatabaseDown] = Rule{Trigger: TriggerDatabaseDown, Enabled: true, CooldownSeconds: 1800, SendRecovery: true}
 	return rules
 }
 

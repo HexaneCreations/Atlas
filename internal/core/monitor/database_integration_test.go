@@ -163,7 +163,7 @@ func TestPostgresCheckAgainstARealServer(t *testing.T) {
 	if DatabaseFailureLevel(FailureAuth) != LevelWarning {
 		t.Error("a refused login must be a warning")
 	}
-	expect(t, "unknown database", check(t, p, url("pg.test", password, "nope", "verify-full"), strict), FailureUnknown)
+	expect(t, "unknown database", check(t, p, url("pg.test", password, "nope", "verify-full"), strict), FailureDatabaseNotFound)
 	// A server that asks for the password in cleartext gets nothing.
 	docker(t, "exec", c.name, "sh", "-c",
 		`sed -i 's/scram-sha-256$/password/' /var/lib/postgresql/data/pg_hba.conf && su postgres -c "pg_ctl reload -D /var/lib/postgresql/data" >/dev/null`)

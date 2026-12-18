@@ -142,6 +142,9 @@ type Monitor struct {
 	// HeaderNames are the custom header names; their values are secret.
 	HeaderNames      []string
 	SecretConfigured bool
+	// AllowUnencrypted lets a database monitor connect without TLS
+	// (sslmode disable, allow or prefer, or redis://). Websites ignore it.
+	AllowUnencrypted bool
 	// ChannelIDs are the notification channels the monitor alerts. Read
 	// back on every view; on create nil selects the channels flagged
 	// monitor_default, on update nil keeps the selection.

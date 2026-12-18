@@ -27,7 +27,7 @@ func snapshot0026(t *testing.T, pool *pgxpool.Pool) map[string][]string {
 	out := map[string][]string{}
 	for table, rest := range map[string]string{
 		"notification_state":      "ORDER BY trigger, node_id NULLS FIRST, monitor_id NULLS FIRST, subject",
-		"notification_rules":      "WHERE id NOT IN ('global-website_down', 'global-website_cert_expiry') ORDER BY id",
+		"notification_rules":      "WHERE id NOT IN ('global-website_down', 'global-website_cert_expiry', 'global-database_down') ORDER BY id",
 		"notification_deliveries": "ORDER BY id",
 		"notification_channels":   "ORDER BY id",
 		"monitor_events":          "ORDER BY id",
@@ -36,7 +36,7 @@ func snapshot0026(t *testing.T, pool *pgxpool.Pool) map[string][]string {
 		"nodes":                   "ORDER BY node_id",
 	} {
 		rows, err := pool.Query(context.Background(), fmt.Sprintf(
-			`SELECT (to_jsonb(t) - 'details' - 'cert_expires_at' - 'monitor_id')::text,
+			`SELECT (to_jsonb(t) - 'details' - 'cert_expires_at' - 'monitor_id' - 'allow_unencrypted')::text,
 				COALESCE(to_jsonb(t)->>'monitor_id', '') FROM %s t %s`, table, rest))
 		if err != nil {
 			t.Fatalf("snapshot %s: %v", table, err)

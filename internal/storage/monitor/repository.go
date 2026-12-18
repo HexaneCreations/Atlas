@@ -73,18 +73,28 @@ func (r *Repository) seal(op, monitorID string, s coremonitor.Secret) (*secretbo
 	return &sealed, nil
 }
 
-// open decrypts a stored secret; ok is false when it cannot be read with
-// the configured key. No error or result carries secret material.
-func (r *Repository) open(monitorID string, ciphertext []byte, keyID *string) (coremonitor.Secret, bool) {
+// openPlain decrypts a stored secret's plaintext; plain is nil when none is
+// stored, and ok is false when it cannot be read with the configured key.
+func (r *Repository) openPlain(monitorID string, ciphertext []byte, keyID *string) (plain []byte, ok bool) {
 	if ciphertext == nil || keyID == nil {
-		return coremonitor.Secret{}, true
+		return nil, true
 	}
 	if r.key == nil {
-		return coremonitor.Secret{}, false
+		return nil, false
 	}
 	plain, err := r.key.Open(secretbox.Sealed{KeyID: *keyID, Ciphertext: ciphertext}, aad(monitorID))
 	if err != nil {
-		return coremonitor.Secret{}, false
+		return nil, false
+	}
+	return plain, true
+}
+
+// open decrypts a stored secret; ok is false when it cannot be read with
+// the configured key. No error or result carries secret material.
+func (r *Repository) open(monitorID string, ciphertext []byte, keyID *string) (coremonitor.Secret, bool) {
+	plain, ok := r.openPlain(monitorID, ciphertext, keyID)
+	if !ok || plain == nil {
+		return coremonitor.Secret{}, ok
 	}
 	s, err := coremonitor.DecodeSecret(plain)
 	if err != nil {
@@ -113,14 +123,14 @@ const monitorColumns = `m.id, m.type, m.name, m.url, m.method, m.interval_second
 	m.timeout_seconds, m.max_redirects, m.accepted_status, m.body_encoding, COALESCE(m.keyword, ''),
 	m.recovery_successes, m.cert_notify, m.cert_warn_days, m.cert_crit_days, COALESCE(m.group_id, ''),
 	m.description, m.tags, m.active, m.alerts_muted_until, m.auth_type, m.header_names,
-	m.secret_ciphertext IS NOT NULL, m.created_at, m.created_by, m.updated_at, m.updated_by`
+	m.secret_ciphertext IS NOT NULL, m.created_at, m.created_by, m.updated_at, m.updated_by, m.allow_unencrypted`
 
 func monitorDest(m *coremonitor.Monitor, method, bodyEncoding, authType *string) []any {
 	return []any{&m.ID, &m.Type, &m.Name, &m.URL, method, &m.IntervalSeconds, &m.Retries, &m.RetryIntervalSeconds,
 		&m.TimeoutSeconds, &m.MaxRedirects, &m.AcceptedStatus, bodyEncoding, &m.Keyword,
 		&m.RecoverySuccesses, &m.CertNotify, &m.CertWarnDays, &m.CertCritDays, &m.GroupID,
 		&m.Description, &m.Tags, &m.Active, &m.AlertsMutedUntil, authType, &m.HeaderNames,
-		&m.SecretConfigured, &m.CreatedAt, &m.CreatedBy, &m.UpdatedAt, &m.UpdatedBy}
+		&m.SecretConfigured, &m.CreatedAt, &m.CreatedBy, &m.UpdatedAt, &m.UpdatedBy, &m.AllowUnencrypted}
 }
 
 func finishMonitor(m *coremonitor.Monitor, method, bodyEncoding, authType string) {
@@ -248,16 +258,28 @@ func (r *Repository) CreateMonitor(ctx context.Context, m coremonitor.Monitor, s
 		return coremonitor.View{}, errs.Wrap(err, errs.CodeUnavailable, "could not begin creating the monitor").WithOp(op)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	v, err := insertMonitor(ctx, tx, op, m, sealed, by)
+	if err != nil {
+		return coremonitor.View{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return coremonitor.View{}, errs.Wrap(err, errs.CodeUnavailable, "could not create the monitor").WithOp(op)
+	}
+	return v, nil
+}
 
+// insertMonitor inserts m, whose ID is set, with its sealed secret, status
+// row and channel selection, inside tx.
+func insertMonitor(ctx context.Context, tx pgx.Tx, op string, m coremonitor.Monitor, sealed *secretbox.Sealed, by string) (coremonitor.View, error) {
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO monitors (id, name, url, method, interval_seconds, retries, retry_interval_seconds, timeout_seconds,
 			max_redirects, accepted_status, body_encoding, keyword, recovery_successes, cert_notify, cert_warn_days,
 			cert_crit_days, group_id, description, tags, active, auth_type, header_names, secret_ciphertext,
-			secret_key_id, created_by, updated_by, type)
+			secret_key_id, created_by, updated_by, type, allow_unencrypted)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''), $13, $14, $15, $16, NULLIF($17, ''),
 			$18, $19, $20, $21, $22, $23, $24, $25, $25,
-			COALESCE(NULLIF($26, ''), 'http'))`,
-		append(append(monitorArgs(m), sealedArgs(sealed)...), by, string(m.Type))...); err != nil {
+			COALESCE(NULLIF($26, ''), 'http'), $27)`,
+		append(append(monitorArgs(m), sealedArgs(sealed)...), by, string(m.Type), m.AllowUnencrypted)...); err != nil {
 		return coremonitor.View{}, writeError(op, err)
 	}
 	if _, err := tx.Exec(ctx, `
@@ -266,19 +288,16 @@ func (r *Repository) CreateMonitor(ctx context.Context, m coremonitor.Monitor, s
 		return coremonitor.View{}, writeError(op, err)
 	}
 	if m.ChannelIDs == nil {
-		if _, err = tx.Exec(ctx, `INSERT INTO monitor_channels (monitor_id, channel_id)
+		if _, err := tx.Exec(ctx, `INSERT INTO monitor_channels (monitor_id, channel_id)
 			SELECT $1, id FROM notification_channels WHERE monitor_default`, m.ID); err != nil {
 			return coremonitor.View{}, writeError(op, err)
 		}
-	} else if err = replaceChannels(ctx, tx, op, m.ID, m.ChannelIDs); err != nil {
+	} else if err := replaceChannels(ctx, tx, op, m.ID, m.ChannelIDs); err != nil {
 		return coremonitor.View{}, err
 	}
 	v, err := scanView(tx.QueryRow(ctx, viewQuery+` WHERE m.id = $1`, m.ID))
 	if err != nil {
 		return coremonitor.View{}, errs.Wrap(err, errs.CodeUnavailable, "could not read the new monitor").WithOp(op)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return coremonitor.View{}, errs.Wrap(err, errs.CodeUnavailable, "could not create the monitor").WithOp(op)
 	}
 	return v, nil
 }
@@ -345,6 +364,19 @@ func (r *Repository) UpdateMonitor(ctx context.Context, monitorID string, apply 
 	if err != nil {
 		return coremonitor.View{}, err
 	}
+	v, err := updateMonitorRow(ctx, tx, op, monitorID, next, sealed, by)
+	if err != nil {
+		return coremonitor.View{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return coremonitor.View{}, errs.Wrap(err, errs.CodeUnavailable, "could not update the monitor").WithOp(op)
+	}
+	return v, nil
+}
+
+// updateMonitorRow writes next and its sealed secret over a monitor row
+// locked in tx, and brings its next check forward.
+func updateMonitorRow(ctx context.Context, tx pgx.Tx, op, monitorID string, next coremonitor.Monitor, sealed *secretbox.Sealed, by string) (coremonitor.View, error) {
 	var ct []byte
 	var kid *string
 	if sealed != nil {
@@ -356,17 +388,17 @@ func (r *Repository) UpdateMonitor(ctx context.Context, monitorID string, apply 
 			body_encoding = $11, keyword = NULLIF($12, ''), recovery_successes = $13, cert_notify = $14,
 			cert_warn_days = $15, cert_crit_days = $16, group_id = NULLIF($17, ''), description = $18, tags = $19,
 			auth_type = $20, header_names = $21, secret_ciphertext = $22, secret_key_id = $23,
-			updated_at = now(), updated_by = $24
+			updated_at = now(), updated_by = $24, allow_unencrypted = $25
 		WHERE id = $1`,
 		monitorID, next.Name, next.URL, string(next.Method), next.IntervalSeconds, next.Retries,
 		next.RetryIntervalSeconds, next.TimeoutSeconds, next.MaxRedirects, next.AcceptedStatus,
 		string(next.BodyEncoding), next.Keyword, next.RecoverySuccesses, next.CertNotify, next.CertWarnDays,
 		next.CertCritDays, next.GroupID, next.Description, nonNil(next.Tags), string(next.AuthType),
-		nonNil(next.HeaderNames), ct, kid, by); err != nil {
+		nonNil(next.HeaderNames), ct, kid, by, next.AllowUnencrypted); err != nil {
 		return coremonitor.View{}, writeError(op, err)
 	}
 	if next.ChannelIDs != nil {
-		if err = replaceChannels(ctx, tx, op, monitorID, next.ChannelIDs); err != nil {
+		if err := replaceChannels(ctx, tx, op, monitorID, next.ChannelIDs); err != nil {
 			return coremonitor.View{}, err
 		}
 	}
@@ -378,9 +410,6 @@ func (r *Repository) UpdateMonitor(ctx context.Context, monitorID string, apply 
 	v, err := scanView(tx.QueryRow(ctx, viewQuery+` WHERE m.id = $1`, monitorID))
 	if err != nil {
 		return coremonitor.View{}, errs.Wrap(err, errs.CodeUnavailable, "could not read the monitor").WithOp(op)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return coremonitor.View{}, errs.Wrap(err, errs.CodeUnavailable, "could not update the monitor").WithOp(op)
 	}
 	return v, nil
 }

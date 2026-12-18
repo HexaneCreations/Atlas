@@ -6,8 +6,9 @@ import (
 	"time"
 )
 
-// Database monitors have no alert rule of their own yet, so these tests put
-// their states in place and drive the shared machinery directly.
+// These tests put database alert states in place and drive the shared
+// machinery directly; evaluator_databasedown_test.go covers the rule end to
+// end.
 
 func databaseMonitor(id string, checkedAt time.Time) EvalMonitor {
 	return EvalMonitor{MonitorID: id, Database: true, Active: true, Status: "down", LastCheckAt: &checkedAt, FreshFor: 95 * time.Second}
@@ -16,7 +17,7 @@ func databaseMonitor(id string, checkedAt time.Time) EvalMonitor {
 func (h *monitorHarness) seedState(t *testing.T, id string, kind StateKind) {
 	t.Helper()
 	at := h.clock.now()
-	if err := h.states.UpsertState(context.Background(), State{Trigger: TriggerWebsiteDown, MonitorID: id, State: kind,
+	if err := h.states.UpsertState(context.Background(), State{Trigger: TriggerDatabaseDown, MonitorID: id, State: kind,
 		Severity: SeverityCritical, StateSince: at, ConditionSince: &at, UpdatedAt: at}); err != nil {
 		t.Fatal(err)
 	}
@@ -32,6 +33,9 @@ func TestDatabasePendingAlertDoesNotSurviveAGap(t *testing.T) {
 	for name, open := range gaps {
 		for _, kind := range []StateKind{StatePending, StateFiring} {
 			h := newMonitorHarness(t, nil)
+			// A hold, so a seeded pending state is waiting rather than an
+			// unsent transition.
+			h.rules.rules[TriggerDatabaseDown] = Rule{Trigger: TriggerDatabaseDown, Enabled: true, ForSeconds: 60, SendRecovery: true}
 			m := databaseMonitor("db", h.clock.now())
 			h.source.monitors["db"] = &m
 			h.seedState(t, "db", kind)
@@ -39,7 +43,7 @@ func TestDatabasePendingAlertDoesNotSurviveAGap(t *testing.T) {
 			if got := h.tick(); len(got) != 0 {
 				t.Fatalf("%s: sent %+v before the gap", name, got)
 			}
-			if s, _ := h.state(TriggerWebsiteDown, "db"); s.State != kind {
+			if s, _ := h.state(TriggerDatabaseDown, "db"); s.State != kind {
 				t.Fatalf("%s: a fresh result changed %s to %s", name, kind, s.State)
 			}
 			open(h)
@@ -50,7 +54,7 @@ func TestDatabasePendingAlertDoesNotSurviveAGap(t *testing.T) {
 			if kind == StateFiring {
 				want = StateFiring // only a real result may end a sent alert
 			}
-			if s, _ := h.state(TriggerWebsiteDown, "db"); s.State != want {
+			if s, _ := h.state(TriggerDatabaseDown, "db"); s.State != want {
 				t.Errorf("%s: %s became %s, want %s", name, kind, s.State, want)
 			}
 		}
@@ -59,14 +63,14 @@ func TestDatabasePendingAlertDoesNotSurviveAGap(t *testing.T) {
 
 func TestOnlyANewCheckResultMovesADatabaseAlert(t *testing.T) {
 	h := newMonitorHarness(t, nil)
-	rule := Rule{Trigger: TriggerWebsiteDown, Enabled: true, ForSeconds: 60, RecoverySeconds: 60, SendRecovery: true}
+	rule := Rule{Trigger: TriggerDatabaseDown, Enabled: true, ForSeconds: 60, RecoverySeconds: 60, SendRecovery: true}
 	m := databaseMonitor("db", h.clock.now())
 	evaluate := func(down bool) (StateKind, int) {
 		before := len(h.notifier.all())
-		h.eval.evaluateMonitorSubject(context.Background(), rule, TriggerWebsiteDown, m, subjectRef{MonitorID: "db"}, down, nil,
+		h.eval.evaluateMonitorSubject(context.Background(), rule, TriggerDatabaseDown, m, subjectRef{MonitorID: "db"}, down, nil,
 			func(*float64) Severity { return SeverityCritical }, h.clock.now(),
 			func(Kind, Severity) (string, string) { return "t", "m" }, nil)
-		s, _ := h.state(TriggerWebsiteDown, "db")
+		s, _ := h.state(TriggerDatabaseDown, "db")
 		return s.State, len(h.notifier.all()) - before
 	}
 	checked := func() { at := h.clock.now(); m.LastCheckAt = &at }
@@ -102,11 +106,11 @@ func TestOnlyANewCheckResultMovesADatabaseAlert(t *testing.T) {
 
 func TestUnsentDatabaseAlertIsRetriedWithoutANewCheck(t *testing.T) {
 	h := newMonitorHarness(t, nil)
-	rule := Rule{Trigger: TriggerWebsiteDown, Enabled: true, SendRecovery: true}
+	rule := Rule{Trigger: TriggerDatabaseDown, Enabled: true, SendRecovery: true}
 	m := databaseMonitor("db", h.clock.now().Add(-time.Second))
 	h.seedState(t, "db", StatePending) // queued nothing: the enqueue failed
 	h.clock.advance(30 * time.Second)
-	h.eval.evaluateMonitorSubject(context.Background(), rule, TriggerWebsiteDown, m, subjectRef{MonitorID: "db"}, true, nil,
+	h.eval.evaluateMonitorSubject(context.Background(), rule, TriggerDatabaseDown, m, subjectRef{MonitorID: "db"}, true, nil,
 		func(*float64) Severity { return SeverityCritical }, h.clock.now(),
 		func(Kind, Severity) (string, string) { return "t", "m" }, nil)
 	if got := h.notifier.all(); len(got) != 1 || got[0].Kind != KindFiring {

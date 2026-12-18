@@ -45,7 +45,8 @@ func migrationFiles(t *testing.T, version int64) (before fstest.MapFS, target st
 }
 
 // snapshot renders every row of the notification tables, minus the columns
-// 0025 and 0026 add and 0026's seeded website rules, in a stable order.
+// 0025 and 0026 add and the website and database rules later migrations
+// seed, in a stable order.
 func snapshot(t *testing.T, pool *pgxpool.Pool) map[string][]string {
 	t.Helper()
 	out := map[string][]string{}
@@ -53,7 +54,7 @@ func snapshot(t *testing.T, pool *pgxpool.Pool) map[string][]string {
 		// Filtered through to_jsonb so the same query runs before and after
 		// the monitor_id columns exist.
 		"notification_state":      "WHERE to_jsonb(t)->>'monitor_id' IS NULL ORDER BY trigger, node_id, subject",
-		"notification_rules":      "WHERE to_jsonb(t)->>'monitor_id' IS NULL AND trigger NOT LIKE 'website%' ORDER BY trigger, node_id NULLS FIRST",
+		"notification_rules":      "WHERE to_jsonb(t)->>'monitor_id' IS NULL AND trigger NOT LIKE 'website%' AND trigger <> 'database_down' ORDER BY trigger, node_id NULLS FIRST",
 		"notification_deliveries": "WHERE COALESCE(to_jsonb(t)->>'monitor_id', '') = '' ORDER BY id",
 		"notification_channels":   "ORDER BY id",
 		"nodes":                   "ORDER BY node_id",

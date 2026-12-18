@@ -14,21 +14,27 @@ const (
 	AreaResources    RuleArea = "resources"
 	AreaWorkloads    RuleArea = "workloads"
 	AreaWebsites     RuleArea = "websites"
+	AreaDatabases    RuleArea = "databases"
 )
 
-// SubjectKind is what a trigger watches: a node, or a website monitor.
+// SubjectKind is what a trigger watches: a node, a website monitor or a
+// database monitor.
 type SubjectKind string
 
 // The subject kinds.
 const (
-	SubjectNode    SubjectKind = "node"
-	SubjectMonitor SubjectKind = "monitor"
+	SubjectNode     SubjectKind = "node"
+	SubjectMonitor  SubjectKind = "monitor"
+	SubjectDatabase SubjectKind = "database"
 )
 
 // SubjectKind is the kind of subject t watches.
 func (t Trigger) SubjectKind() SubjectKind {
-	if t == TriggerWebsiteDown || t == TriggerWebsiteCertExpiry {
+	switch t {
+	case TriggerWebsiteDown, TriggerWebsiteCertExpiry:
 		return SubjectMonitor
+	case TriggerDatabaseDown:
+		return SubjectDatabase
 	}
 	return SubjectNode
 }
@@ -87,6 +93,11 @@ var Catalog = []CatalogEntry{
 		Key: TriggerWebsiteCertExpiry, Kind: SubjectMonitor, Area: AreaWebsites, Title: "Certificate expiring",
 		Description:     "The website's TLS certificate expires within its warning or critical number of days.",
 		DefaultSeverity: SeverityWarning, DefaultEnabled: true,
+	},
+	{
+		Key: TriggerDatabaseDown, Kind: SubjectDatabase, Area: AreaDatabases, Title: "Database down",
+		Description:     "The database failed two checks in a row. A refused login or a missing database is a warning.",
+		DefaultSeverity: SeverityCritical, DefaultEnabled: true,
 	},
 }
 

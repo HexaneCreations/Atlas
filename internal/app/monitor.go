@@ -8,28 +8,48 @@ import (
 
 	coremonitor "github.com/hexane/atlas/internal/core/monitor"
 	"github.com/hexane/atlas/internal/platform/config"
+	"github.com/hexane/atlas/internal/platform/errs"
 	"github.com/hexane/atlas/internal/platform/postgres"
 	"github.com/hexane/atlas/internal/platform/secretbox"
 	storagemonitor "github.com/hexane/atlas/internal/storage/monitor"
 )
 
-// monitorPipeline runs the website prober. With no monitors configured it
-// only polls an empty table, so it is safe to run on every instance.
+// monitorPipeline runs the website and database probers, each with its own
+// scheduler and concurrency, sharing one outage detector: both see the same
+// network. With no monitors configured it only polls empty tables, so it is
+// safe to run on every instance.
 type monitorPipeline struct {
-	logger *slog.Logger
-	pool   *postgres.Pool
-	key    *secretbox.Key
-	cfg    config.Monitoring
-	prober *coremonitor.Prober
+	logger    *slog.Logger
+	pool      *postgres.Pool
+	key       *secretbox.Key
+	cfg       config.Monitoring
+	prober    *coremonitor.Prober
+	databases *coremonitor.DatabaseProber
+	outage    *coremonitor.OutageDetector
 
-	mu        sync.RWMutex
-	scheduler *coremonitor.Scheduler
+	mu         sync.RWMutex
+	scheduler  *coremonitor.Scheduler
+	dbSchedule *coremonitor.Scheduler
 }
 
-func newMonitorPipeline(logger *slog.Logger, pool *postgres.Pool, key *secretbox.Key, cfg config.Monitoring) *monitorPipeline {
+func newMonitorPipeline(logger *slog.Logger, pool *postgres.Pool, key *secretbox.Key, cfg config.Monitoring) (*monitorPipeline, error) {
+	policy, err := coremonitor.NewAddressPolicy(cfg.DatabaseAllowList)
+	if err != nil {
+		return nil, errs.New(errs.CodeInvalidArgument, "monitoring.database_allow_list is invalid: %s", err.Error()).
+			WithOp("app.newMonitorPipeline")
+	}
+	databases, err := coremonitor.NewDatabaseProber(coremonitor.DatabaseProberOptions{Policy: policy})
+	if err != nil {
+		return nil, err
+	}
 	return &monitorPipeline{logger: logger, pool: pool, key: key, cfg: cfg,
-		prober: coremonitor.NewProber(coremonitor.ProberOptions{AllowPrivate: cfg.AllowPrivateTargets})}
+		prober:    coremonitor.NewProber(coremonitor.ProberOptions{AllowPrivate: cfg.AllowPrivateTargets}),
+		databases: databases, outage: coremonitor.NewOutageDetector(cfg.Canaries)}, nil
 }
+
+// DatabaseTester is the database prober itself, so a test gets exactly the
+// address rules, timeout and concurrency limits of a scheduled check.
+func (p *monitorPipeline) DatabaseTester() *coremonitor.DatabaseProber { return p.databases }
 
 // Tester runs on-demand tests through the scheduler's own prober, so a test
 // gets exactly the address guard, timeouts and redirect policy of a check.
@@ -40,17 +60,26 @@ func (p *monitorPipeline) Tester() *coremonitor.Tester {
 func (p *monitorPipeline) Name() string { return "monitor.prober" }
 
 func (p *monitorPipeline) Start(ctx context.Context) error {
+	repo := storagemonitor.NewRepository(p.pool.DB(), p.key)
 	scheduler := coremonitor.NewScheduler(coremonitor.SchedulerOptions{
-		Store:         storagemonitor.NewRepository(p.pool.DB(), p.key),
+		Store:         repo,
 		Checker:       p.prober,
-		Outage:        coremonitor.NewOutageDetector(p.cfg.Canaries),
+		Outage:        p.outage,
 		Logger:        p.logger,
 		MaxConcurrent: p.cfg.MaxConcurrentChecks,
 	})
+	dbSchedule := coremonitor.NewScheduler(coremonitor.SchedulerOptions{
+		Store:         repo.Databases(),
+		Databases:     p.databases,
+		Outage:        p.outage,
+		Logger:        p.logger,
+		MaxConcurrent: coremonitor.DatabaseMaxConcurrent,
+	})
 	p.mu.Lock()
-	p.scheduler = scheduler
+	p.scheduler, p.dbSchedule = scheduler, dbSchedule
 	p.mu.Unlock()
 	go scheduler.Run(ctx)
+	go dbSchedule.Run(ctx)
 	p.logger.InfoContext(ctx, "website prober ready",
 		slog.Bool("allow_private_targets", p.cfg.AllowPrivateTargets),
 		slog.Int("max_concurrent_checks", p.cfg.MaxConcurrentChecks),
@@ -60,10 +89,13 @@ func (p *monitorPipeline) Start(ctx context.Context) error {
 
 func (p *monitorPipeline) Stop(context.Context) error {
 	p.mu.RLock()
-	s := p.scheduler
+	s, d := p.scheduler, p.dbSchedule
 	p.mu.RUnlock()
 	if s != nil {
 		s.Stop()
+	}
+	if d != nil {
+		d.Stop()
 	}
 	return nil
 }
@@ -142,4 +174,33 @@ func (l lazyMonitorStore) UpdateGroup(ctx context.Context, g coremonitor.Group) 
 }
 func (l lazyMonitorStore) DeleteGroup(ctx context.Context, id string) error {
 	return l.repo().DeleteGroup(ctx, id)
+}
+
+// lazyDatabaseStore is lazyMonitorStore over the database monitor types.
+type lazyDatabaseStore struct {
+	pool *postgres.Pool
+	key  *secretbox.Key
+}
+
+func (l lazyDatabaseStore) repo() *storagemonitor.Repository {
+	return storagemonitor.NewRepository(l.pool.DB(), l.key).Databases()
+}
+
+func (l lazyDatabaseStore) ListMonitors(ctx context.Context) ([]coremonitor.View, error) {
+	return l.repo().ListMonitors(ctx)
+}
+func (l lazyDatabaseStore) GetMonitor(ctx context.Context, id string) (coremonitor.View, error) {
+	return l.repo().GetMonitor(ctx, id)
+}
+func (l lazyDatabaseStore) StoredDatabase(ctx context.Context, id string) (coremonitor.Monitor, coremonitor.Credentials, error) {
+	return l.repo().StoredDatabase(ctx, id)
+}
+func (l lazyDatabaseStore) CreateDatabases(ctx context.Context, drafts []coremonitor.DatabaseDraft, by string) ([]coremonitor.View, error) {
+	return l.repo().CreateDatabases(ctx, drafts, by)
+}
+func (l lazyDatabaseStore) UpdateDatabase(ctx context.Context, id string, apply coremonitor.DatabaseUpdateFunc, by string) (coremonitor.View, error) {
+	return l.repo().UpdateDatabase(ctx, id, apply, by)
+}
+func (l lazyDatabaseStore) DeleteMonitor(ctx context.Context, id string) error {
+	return l.repo().DeleteMonitor(ctx, id)
 }

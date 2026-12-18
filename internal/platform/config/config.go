@@ -121,6 +121,10 @@ type Monitoring struct {
 	// loss of connectivity from many sites failing at once. Empty (the
 	// default) decides by correlating failures across monitors instead.
 	Canaries []string `yaml:"canaries" json:"canaries" env:"CANARIES"`
+	// DatabaseAllowList is the exact private address:port entries database
+	// monitors may connect to ("10.0.5.12:5432"). Loopback, link-local,
+	// cloud metadata and atlas-server's own networks can never be listed.
+	DatabaseAllowList []string `yaml:"database_allow_list" json:"database_allow_list" env:"DATABASE_ALLOW_LIST"`
 }
 
 // Notifications configures outbound notification delivery.

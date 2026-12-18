@@ -23,10 +23,15 @@ type EvalMonitor struct {
 	Active           bool
 	AlertsMutedUntil *time.Time
 	// Status is the prober's: unknown, up, pending or down.
-	Status         string
-	StatusSince    time.Time
-	DownSince      *time.Time
-	LastFailure    string
+	Status      string
+	StatusSince time.Time
+	DownSince   *time.Time
+	LastFailure string
+	// FailureText is a database failure in plain words, and FailureWarning
+	// whether it is only a warning (the server answered, but refused the
+	// login or has no such database). Never anything the server said.
+	FailureText    string
+	FailureWarning bool
 	LastStatusCode *int
 	LastResponseMS *int
 	CertNotify     bool
@@ -148,11 +153,13 @@ func (e *Evaluator) evaluateMonitor(ctx context.Context, rules ruleSet, m EvalMo
 	}
 
 	if m.Database {
-		// No rule is evaluated for a database monitor yet: the website ones
-		// do not apply to it.
+		// Nothing current is known: a pending alert must not complete its
+		// hold across the gap, and a firing one waits for a real result.
 		if m.gap(offline, now) {
 			e.dropPending(ctx, active, now)
+			return
 		}
+		e.evaluateDatabaseDown(ctx, rules, m, now)
 		return
 	}
 
@@ -224,6 +231,56 @@ func (e *Evaluator) evaluateWebsiteDown(ctx context.Context, rules ruleSet, m Ev
 				return "Website down", "The website is up again."
 			}
 			return "Website down", "The website is down: " + failureText(m.LastFailure) + "."
+		}, track)
+}
+
+func (e *Evaluator) evaluateDatabaseDown(ctx context.Context, rules ruleSet, m EvalMonitor, now time.Time) {
+	rule, err := rules.effective(TriggerDatabaseDown, MonitorScope(m.MonitorID))
+	if err != nil {
+		e.logger.ErrorContext(ctx, "could not resolve the database_down rule", slog.String("monitor_id", m.MonitorID))
+		return
+	}
+	if !rule.Enabled {
+		return
+	}
+	ref := subjectRef{MonitorID: m.MonitorID, details: func(kind Kind, current State) MonitorDetails {
+		d := MonitorDetails{ResponseMS: m.LastResponseMS}
+		if kind != KindRecovered {
+			d.Failure, d.DownSince = m.LastFailure, m.DownSince
+			return d
+		}
+		if since, ok := baselineTime(current.Baseline, baselineDownSince); ok {
+			d.DownSince = &since
+			end := m.StatusSince
+			if end.Before(since) {
+				end = now
+			}
+			secs := int(end.Sub(since).Seconds())
+			d.OutageSeconds = &secs
+		}
+		return d
+	}}
+	track := func(next StateKind) map[string]any {
+		if next != StateOK && next != StatePending && m.DownSince != nil {
+			return map[string]any{baselineDownSince: m.DownSince.UTC().Format(time.RFC3339Nano)}
+		}
+		return nil
+	}
+	severityOf := func(*float64) Severity {
+		if m.FailureWarning {
+			return SeverityWarning
+		}
+		return SeverityCritical
+	}
+	e.evaluateMonitorSubject(ctx, rule, TriggerDatabaseDown, m, ref, m.Status == monitorStatusDown, nil, severityOf, now,
+		func(kind Kind, _ Severity) (string, string) {
+			if kind == KindRecovered {
+				return "Database down", "The database is up again."
+			}
+			if m.FailureText == "" {
+				return "Database down", "The database is down."
+			}
+			return "Database down", "The database is down. " + m.FailureText
 		}, track)
 }
 

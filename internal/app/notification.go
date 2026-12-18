@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	coremonitor "github.com/hexane/atlas/internal/core/monitor"
 	corenotification "github.com/hexane/atlas/internal/core/notification"
 	"github.com/hexane/atlas/internal/platform/errs"
 	"github.com/hexane/atlas/internal/platform/postgres"
@@ -81,7 +82,8 @@ func (p *notificationPipeline) Start(ctx context.Context) error {
 		Metrics:     evaluatorMetricAdapter{repo: metricRepo},
 		LocalNodeID: p.localNodeID,
 
-		Monitors: monitorRepo, MonitorStates: repo, ProbeOffline: p.probeOffline,
+		Monitors:      monitorRepo.ForTypes(coremonitor.TypeHTTP, coremonitor.TypePostgres, coremonitor.TypeRedis),
+		MonitorStates: repo, ProbeOffline: p.probeOffline,
 
 		ContainerCollectorInterval: intervals[containerCollectorID],
 		ServiceCollectorInterval:   intervals[serviceCollectorID],
