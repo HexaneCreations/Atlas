@@ -1,5 +1,6 @@
 import {
   Bell,
+  Database,
   Globe,
   LayoutDashboard,
   Server,
@@ -42,6 +43,7 @@ export const NAV_PAGES: NavPage[] = [
   { to: "/processes", label: "Processes", icon: Cpu, section: "Monitor", page: "processes" },
   { to: "/services", label: "Services", icon: Layers, section: "Monitor", page: "services" },
   { to: "/websites", label: "Websites", icon: Globe, section: "Monitor", page: "websites" },
+  { to: "/databases", label: "Databases", icon: Database, section: "Monitor", page: "databases" },
   { to: "/cron", label: "Scheduled jobs", icon: Clock, section: "Infrastructure", page: "cron" },
   { to: "/ports", label: "Ports", icon: Network, section: "Infrastructure", page: "ports" },
   { to: "/disks", label: "Disks", icon: HardDrive, section: "Infrastructure", page: "disks" },

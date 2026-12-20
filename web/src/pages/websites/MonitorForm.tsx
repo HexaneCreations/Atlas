@@ -481,11 +481,13 @@ export function ChannelPicker({
   unavailable,
   selected,
   onChange,
+  subject = "website",
 }: {
   channels: readonly NotificationChannel[];
   unavailable: boolean;
   selected: readonly string[];
   onChange: (channelIDs: string[]) => void;
+  subject?: "website" | "database";
 }) {
   if (unavailable) return <p className="text-sm text-text-muted">Notification channels cannot be loaded right now.</p>;
   const toggle = (id: string, on: boolean) => {
@@ -506,11 +508,15 @@ export function ChannelPicker({
       )}
       {selected.length === 0 ? (
         <p id="monitor-channels-help" role="status" className="text-sm text-warning">
-          No notifications configured: this website alerts no one when it goes down or its certificate expires.
+          {subject === "website"
+            ? "No notifications configured: this website alerts no one when it goes down or its certificate expires."
+            : "No notifications configured: no one is told when this database goes down."}
         </p>
       ) : (
         <p id="monitor-channels-help" className="text-xs text-text-muted">
-          Alerts for this website go to the selected channels only. Channels marked as a monitor default start selected on new websites.
+          {subject === "website"
+            ? "Alerts for this website go to the selected channels only. Channels marked as a monitor default start selected on new websites."
+            : "Alerts go to the selected channels only. Channels marked as a monitor default start selected."}
         </p>
       )}
     </div>

@@ -4,6 +4,7 @@ import {
   useCollectors,
   useContainers,
   useCronJobs,
+  useDatabases,
   useLatestMetrics,
   useMetricSeries,
   useMounts,
@@ -19,6 +20,8 @@ import { setSelectedNodeID } from "../lib/selectedNode";
 import { activeNodes } from "../lib/nodeArchive";
 import type { CollectorHealth, LatestValue, MetricUnit, Node, Series } from "../api/types";
 import { emptyArray } from "../api/empty";
+import { useAuth } from "../auth/AuthContext";
+import { canReachPage } from "../shell/pageAccess";
 import { AttentionRequired } from "./overview/AttentionRequired";
 import { FleetSummary } from "./overview/FleetSummary";
 import { computeFindings, type Finding } from "./overview/findings";
@@ -83,6 +86,9 @@ export function OverviewPage() {
   const ports = usePorts(nodeID);
   const processes = useProcesses(nodeID);
   const cron = useCronJobs(nodeID);
+  const { user } = useAuth();
+  const seesDatabases = canReachPage(user, "databases");
+  const databases = useDatabases(seesDatabases);
 
   const values = useMemo(() => indexLatest(latest.data?.values ?? []), [latest.data]);
 
@@ -99,10 +105,14 @@ export function OverviewPage() {
         collectors: collectors.data,
         health: health.data,
         runtime: runtime.data,
+        ...(seesDatabases
+          ? { databases: { data: databases.data?.databases ?? [], error: databases.error } }
+          : {}),
       }),
     [nodeList, services.data, services.error, containers.data, containers.error, mounts.data,
      mounts.error, ports.data, ports.error, processes.data, processes.error, cron.data,
-     cron.error, collectors.data, health.data, runtime.data],
+     cron.error, collectors.data, health.data, runtime.data, seesDatabases, databases.data,
+     databases.error],
   );
 
   const critical = findings.filter((f) => f.severity === "critical").length;

@@ -1,6 +1,7 @@
 import type {
   CollectorsResponse,
   Container,
+  Database,
   ListCronJobsResponse,
   Mount,
   Node,
@@ -79,6 +80,8 @@ export interface Inputs {
   collectors: CollectorsResponse | undefined;
   health: SystemHealth | undefined;
   runtime: SystemRuntime | undefined;
+  /** Absent for a caller without the databases page: not read, not covered. */
+  databases?: { data: Database[]; error: Error | null | undefined } | undefined;
 }
 
 /** Disk thresholds. 85% is where a filesystem stops being comfortable; 95%
@@ -400,6 +403,24 @@ export function computeFindings(input: Inputs): { findings: Finding[]; coverage:
       to: "/",
       source: "Platform",
     });
+  }
+
+  // -------------------------------------------------------------- databases
+  if (input.databases && track("Databases", input.databases.error, "database status not readable")) {
+    const downDBs = input.databases.data.filter((d) => d.status === "down");
+    if (downDBs.length > 0) {
+      findings.push({
+        id: "databases-down",
+        severity: "critical",
+        title: `${plural(downDBs.length, "database")} down`,
+        detail: "Atlas cannot connect to these databases. Anything that depends on them is likely failing too.",
+        evidence: downDBs
+          .map((d) => `${d.name}${d.last_error ? ` · ${d.last_error.message}` : ""}`)
+          .slice(0, EVIDENCE_CAP),
+        to: "/databases",
+        source: "Databases",
+      });
+    }
   }
 
   // Cron is read for coverage only. Root-owned jobs are a posture observation

@@ -7,6 +7,12 @@ import type {
   CreateUserRequest,
   CreateUserResponse,
   CurrentUser,
+  Database,
+  DatabaseImportRequest,
+  DatabaseImportResponse,
+  DatabaseRequest,
+  DatabaseTestResponse,
+  ListDatabasesResponse,
   ErrorCode,
   GrantPageAccessRequest,
   GrantRoleRequest,
@@ -654,4 +660,34 @@ export async function fetchReadiness(signal?: AbortSignal): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+// ----------------------------------------------------- Database monitors ----
+
+const databasePath = (id: string) => `/databases/${encodeURIComponent(id)}`;
+
+export async function fetchDatabases(signal?: AbortSignal): Promise<ListDatabasesResponse> {
+  return apiGet<ListDatabasesResponse>("/databases", signal ? { signal } : {});
+}
+
+export async function createDatabase(body: DatabaseRequest): Promise<Database> {
+  return sendJSON<Database>("/databases", "POST", body);
+}
+
+export async function updateDatabase(id: string, body: DatabaseRequest): Promise<Database> {
+  return sendJSON<Database>(databasePath(id), "PUT", body);
+}
+
+export async function deleteDatabase(id: string): Promise<void> {
+  await request(databasePath(id), { method: "DELETE" });
+}
+
+/** Checks a saved database once, with its stored credentials. */
+export async function testDatabase(id: string): Promise<DatabaseTestResponse> {
+  return sendJSON<DatabaseTestResponse>(`${databasePath(id)}/test`, "POST", {});
+}
+
+/** Validates, tests or saves lines of "name,type,connection string". */
+export async function importDatabases(body: DatabaseImportRequest): Promise<DatabaseImportResponse> {
+  return sendJSON<DatabaseImportResponse>("/databases/import", "POST", body);
 }

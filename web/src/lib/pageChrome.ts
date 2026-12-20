@@ -110,6 +110,13 @@ export const PAGE_CHROME: Record<string, PageChrome> = {
     pattern: patterns.grid,
     accent: gradients.auroraBlue,
   },
+  "/databases": {
+    identity: "Database Monitoring",
+    premise: "Whether your Postgres and Redis databases answer, and since when.",
+    hero: heroes.ocean,
+    pattern: patterns.circuit,
+    accent: gradients.meshCyan,
+  },
   "/notifications": {
     identity: "Notifications",
     premise: "Where alerts are sent, and whether they arrived.",

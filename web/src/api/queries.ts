@@ -14,7 +14,12 @@ import {
   fetchUserAccess,
   putUserAccess,
   createInstallCommand,
+  createDatabase,
   createMonitor,
+  deleteDatabase,
+  fetchDatabases,
+  testDatabase,
+  updateDatabase,
   createMonitorGroup,
   createNotificationChannel,
   deleteMonitor,
@@ -69,6 +74,7 @@ import { useSelectedNodeID } from "../lib/selectedNode";
 import { activeNodes } from "../lib/nodeArchive";
 import { applyOverride } from "../lib/alertRules";
 import type {
+  DatabaseRequest,
   ListMonitorAlertRulesResponse,
   ListNodeAlertRulesResponse,
   NodeAlertRule,
@@ -1185,4 +1191,46 @@ export function useDeleteMonitorGroup() {
     mutationFn: (groupID: string) => deleteMonitorGroup(groupID),
     onSuccess: invalidate,
   });
+}
+
+// ----------------------------------------------------- Database monitors ----
+
+export const databaseKeys = {
+  all: ["databases"] as const,
+  list: ["databases", "list"] as const,
+};
+
+/** Every database monitor. `enabled` false skips the request, for a caller
+ *  without the databases page. */
+export function useDatabases(enabled = true) {
+  return useQuery({
+    queryKey: databaseKeys.list,
+    queryFn: ({ signal }) => fetchDatabases(signal),
+    refetchInterval: MONITOR_REFRESH_MS,
+    enabled,
+  });
+}
+
+/** Creates a database, or updates it when `databaseID` is given. */
+export function useSaveDatabase() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ databaseID, body }: { databaseID: string | undefined; body: DatabaseRequest }) =>
+      databaseID ? updateDatabase(databaseID, body) : createDatabase(body),
+    // The variables can hold a connection string.
+    gcTime: 0,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: databaseKeys.all }),
+  });
+}
+
+export function useDeleteDatabase() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (databaseID: string) => deleteDatabase(databaseID),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: databaseKeys.all }),
+  });
+}
+
+export function useTestDatabase() {
+  return useMutation({ mutationFn: (databaseID: string) => testDatabase(databaseID) });
 }

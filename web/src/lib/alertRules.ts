@@ -5,6 +5,7 @@ const AREA_LABEL: Record<string, string> = {
   resources: "Resources",
   workloads: "Workloads",
   websites: "Websites",
+  databases: "Databases",
 };
 
 /** The rule as the server will resolve it once override is stored

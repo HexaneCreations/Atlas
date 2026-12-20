@@ -78,6 +78,7 @@ const PAGES: Page[] = [
   "ports",
   "disks",
   "websites",
+  "databases",
   "users",
 ];
 
@@ -93,6 +94,7 @@ const PAGE_ROUTE: Record<Page, string> = {
   ports: "/ports",
   disks: "/disks",
   websites: "/websites",
+  databases: "/databases",
   users: "/users",
 };
 

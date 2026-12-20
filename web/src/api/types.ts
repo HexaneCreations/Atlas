@@ -296,7 +296,8 @@ export type Page =
   | "ports"
   | "disks"
   | "users"
-  | "websites";
+  | "websites"
+  | "databases";
 
 /**
  * One page-access grant: a direct page grant (`page` set) or a RoleAccess
@@ -1354,4 +1355,107 @@ export interface TestMonitorResponse {
 export interface MonitorGroupRequest {
   name?: string;
   position?: number;
+}
+
+// ----------------------------------------------------- Database monitors ----
+// internal/api/v1's databases.go response shapes. A database is never
+// returned with its user, password, database name or options.
+
+export type DatabaseType = "postgres" | "redis";
+
+/** up, down or unknown; a database being rechecked is up with `pending`. */
+export type DatabaseStatus = "up" | "down" | "unknown";
+
+/** A failure class with its plain-language text. Never what a server said. */
+export interface DatabaseError {
+  class: string;
+  message: string;
+  level: string;
+}
+
+export interface Database {
+  id: string;
+  name: string;
+  type: DatabaseType;
+  /** host:port */
+  address: string;
+  host: string;
+  port: number;
+  status: DatabaseStatus;
+  pending: boolean;
+  latency_ms: number | null;
+  last_check_at: string | null;
+  down_since: string | null;
+  last_error: DatabaseError | null;
+  interval_seconds: number;
+  timeout_seconds: number;
+  allow_unencrypted: boolean;
+  credentials_set: boolean;
+  notifications_configured: boolean;
+  /** Present only for callers who manage databases. */
+  channel_ids?: string[];
+  created_at: string;
+  updated_at: string;
+  alerts_muted_until: string | null;
+}
+
+export interface DatabaseSummary {
+  total: number;
+  up: number;
+  down: number;
+  unknown: number;
+}
+
+/** GET /api/v1/databases */
+export interface ListDatabasesResponse {
+  databases: Database[];
+  summary: DatabaseSummary;
+  probe: MonitorProbeState;
+}
+
+/** POST /api/v1/databases and PUT /api/v1/databases/{id}. On update an
+ *  omitted connection_string keeps the stored credentials. */
+export interface DatabaseRequest {
+  name?: string;
+  connection_string?: string;
+  interval_seconds?: number;
+  timeout_seconds?: number;
+  allow_unencrypted?: boolean;
+  channel_ids?: string[];
+}
+
+/** One check's outcome. */
+export interface DatabaseTestResponse {
+  status: "up" | "down";
+  latency_ms: number | null;
+  error: DatabaseError | null;
+}
+
+/** POST /api/v1/databases/import */
+export interface DatabaseImportRequest {
+  lines: string;
+  test?: boolean;
+  save?: boolean;
+  save_failed?: boolean;
+  allow_unencrypted?: boolean;
+  channel_ids?: string[];
+}
+
+/** One line's masked preview: never a connection string, and for an
+ *  invalid line not even the name. */
+export interface DatabaseImportLine {
+  line: number;
+  valid: boolean;
+  error?: string;
+  name?: string;
+  type?: DatabaseType;
+  address?: string;
+  test?: DatabaseTestResponse;
+  id?: string;
+}
+
+export interface DatabaseImportResponse {
+  lines: DatabaseImportLine[];
+  saved: boolean;
+  not_saved_reason?: string;
 }
