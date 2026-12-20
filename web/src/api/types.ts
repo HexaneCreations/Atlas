@@ -1397,6 +1397,47 @@ export interface Database {
   created_at: string;
   updated_at: string;
   alerts_muted_until: string | null;
+  /** The list only: the last checks, oldest first. */
+  heartbeats?: DatabaseHeartbeat[];
+}
+
+/** One check. A failed check not yet confirmed is up with `pending`;
+ *  latency is set only on a successful one. */
+export interface DatabaseHeartbeat {
+  time: string;
+  status: DatabaseStatus;
+  pending: boolean;
+  latency_ms: number | null;
+  error: DatabaseError | null;
+}
+
+/** GET /api/v1/databases/{id}/heartbeats */
+export interface DatabaseHeartbeatsResponse {
+  database_id: string;
+  heartbeats: DatabaseHeartbeat[];
+}
+
+/** GET /api/v1/databases/{id}/history: null when no check counted. */
+export interface DatabaseHistoryResponse {
+  database_id: string;
+  uptime_24h: number | null;
+  uptime_7d: number | null;
+  uptime_30d: number | null;
+}
+
+/** A down or recovered (`up`) transition. */
+export interface DatabaseEvent {
+  id: string;
+  time: string;
+  kind: "down" | "up";
+  error: DatabaseError | null;
+  duration_seconds: number | null;
+}
+
+/** GET /api/v1/databases/{id}/events */
+export interface DatabaseEventsResponse {
+  database_id: string;
+  events: DatabaseEvent[];
 }
 
 export interface DatabaseSummary {

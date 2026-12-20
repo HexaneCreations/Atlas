@@ -6,6 +6,7 @@ import { Drawer, DrawerField } from "../../components/Drawer";
 import { RowMenu } from "../../components/RowMenu";
 import { TABLE, TABLE_WRAP, TD, TD_MUTED, TD_NUM, TH, THEAD_TR, TR } from "../../components/table";
 import { formatAgo, formatDateTime, formatDuration } from "../../format";
+import { DatabaseHeartbeatBar, DatabaseHistory } from "./DatabaseHistory";
 import { TYPE_LABEL, displayStatus, type DatabaseFilters } from "./databaseModel";
 
 export interface RowActions {
@@ -91,6 +92,7 @@ export function DatabaseTable({
             <th className={TH}>Type</th>
             <th className={TH}>Host</th>
             <th className={TH}>Status</th>
+            <th className={TH}>Recent checks</th>
             <th className={`${TH} text-right`}>Latency</th>
             <th className={TH}>Last check</th>
             <th className={TH}>Down since</th>
@@ -121,6 +123,7 @@ export function DatabaseTable({
                 <td className={TD_MUTED}>{TYPE_LABEL[d.type]}</td>
                 <td className={`${TD_MUTED} font-mono text-xs`}>{d.address}</td>
                 <td className={TD}><Badge tone={status.tone} pulse={down}>{status.label}</Badge></td>
+                <td className={`${TD} w-36 min-w-28`}><DatabaseHeartbeatBar beats={d.heartbeats ?? []} /></td>
                 <td className={TD_NUM}>{d.latency_ms === null ? "—" : `${d.latency_ms} ms`}</td>
                 <td className={TD_MUTED}>{since(d.last_check_at, now)}</td>
                 <td className={down ? `${TD} text-danger` : TD_MUTED}>
@@ -184,6 +187,7 @@ export function DatabaseDetail({
           <Button size="sm" variant="danger" icon={Trash2} onClick={() => { actions.onDelete(d); }}>Delete</Button>
         </div>
       ) : null}
+      <DatabaseHistory databaseID={d.id} />
     </Drawer>
   );
 }

@@ -204,3 +204,15 @@ func (l lazyDatabaseStore) UpdateDatabase(ctx context.Context, id string, apply 
 func (l lazyDatabaseStore) DeleteMonitor(ctx context.Context, id string) error {
 	return l.repo().DeleteMonitor(ctx, id)
 }
+func (l lazyDatabaseStore) RecentHeartbeats(ctx context.Context, ids []string, n int) (map[string][]coremonitor.Heartbeat, error) {
+	return l.repo().RecentHeartbeats(ctx, ids, n)
+}
+func (l lazyDatabaseStore) Heartbeats(ctx context.Context, id string, since time.Time, limit int) ([]coremonitor.Heartbeat, error) {
+	return l.repo().Heartbeats(ctx, id, since, limit)
+}
+func (l lazyDatabaseStore) Uptime(ctx context.Context, id string, now time.Time) (coremonitor.Uptime, error) {
+	return l.repo().Uptime(ctx, id, now)
+}
+func (l lazyDatabaseStore) Events(ctx context.Context, id string, before time.Time, limit int) ([]coremonitor.Event, error) {
+	return l.repo().Events(ctx, id, before, limit)
+}

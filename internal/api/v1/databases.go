@@ -31,6 +31,13 @@ type DatabaseStore interface {
 	CreateDatabases(ctx context.Context, drafts []monitor.DatabaseDraft, by string) ([]monitor.View, error)
 	UpdateDatabase(ctx context.Context, monitorID string, apply monitor.DatabaseUpdateFunc, by string) (monitor.View, error)
 	DeleteMonitor(ctx context.Context, monitorID string) error
+
+	// The history reads take a monitor ID only after GetMonitor found it,
+	// which is what keeps them to database monitors.
+	RecentHeartbeats(ctx context.Context, monitorIDs []string, n int) (map[string][]monitor.Heartbeat, error)
+	Heartbeats(ctx context.Context, monitorID string, since time.Time, limit int) ([]monitor.Heartbeat, error)
+	Uptime(ctx context.Context, monitorID string, now time.Time) (monitor.Uptime, error)
+	Events(ctx context.Context, monitorID string, before time.Time, limit int) ([]monitor.Event, error)
 }
 
 // DatabaseTester checks a database once. Satisfied by
@@ -94,6 +101,49 @@ type DatabaseResponse struct {
 	CreatedAt               time.Time  `json:"created_at"`
 	UpdatedAt               time.Time  `json:"updated_at"`
 	AlertsMutedUntil        *time.Time `json:"alerts_muted_until"`
+	// Heartbeats is set by the list only: the last checks, oldest first.
+	Heartbeats []DatabaseHeartbeatResponse `json:"heartbeats,omitempty"`
+}
+
+// DatabaseHeartbeatResponse is one check. Status is up, down or unknown; a
+// failed check not yet confirmed is up with pending, as in
+// [DatabaseResponse]. LatencyMS is set only on a successful check.
+type DatabaseHeartbeatResponse struct {
+	Time      time.Time              `json:"time"`
+	Status    string                 `json:"status"`
+	Pending   bool                   `json:"pending"`
+	LatencyMS *int                   `json:"latency_ms"`
+	Error     *DatabaseErrorResponse `json:"error"`
+}
+
+// DatabaseHeartbeatsResponse is GET /databases/{id}/heartbeats.
+type DatabaseHeartbeatsResponse struct {
+	DatabaseID string                      `json:"database_id"`
+	Heartbeats []DatabaseHeartbeatResponse `json:"heartbeats"`
+}
+
+// DatabaseHistoryResponse is GET /databases/{id}/history: uptime
+// percentages, null when no check counted. Unknown checks do not count.
+type DatabaseHistoryResponse struct {
+	DatabaseID string   `json:"database_id"`
+	Day        *float64 `json:"uptime_24h"`
+	Week       *float64 `json:"uptime_7d"`
+	Month      *float64 `json:"uptime_30d"`
+}
+
+// DatabaseEventResponse is one down or recovered (kind up) transition.
+type DatabaseEventResponse struct {
+	ID              string                 `json:"id"`
+	Time            time.Time              `json:"time"`
+	Kind            string                 `json:"kind"`
+	Error           *DatabaseErrorResponse `json:"error"`
+	DurationSeconds *int                   `json:"duration_seconds"`
+}
+
+// DatabaseEventsResponse is GET /databases/{id}/events.
+type DatabaseEventsResponse struct {
+	DatabaseID string                  `json:"database_id"`
+	Events     []DatabaseEventResponse `json:"events"`
 }
 
 // DatabaseSummary counts databases by status.
@@ -182,6 +232,20 @@ func presentTest(r monitor.Result) DatabaseTestResponse {
 		return DatabaseTestResponse{Status: string(monitor.StatusUp), LatencyMS: &ms}
 	}
 	return DatabaseTestResponse{Status: string(monitor.StatusDown), Error: databaseError(r.Failure)}
+}
+
+func presentDatabaseHeartbeat(b monitor.Heartbeat) DatabaseHeartbeatResponse {
+	out := DatabaseHeartbeatResponse{Time: b.Time, Status: string(b.Status), Error: databaseError(b.Failure)}
+	switch b.Status {
+	case monitor.StatusUp:
+		out.LatencyMS = b.ResponseMS
+	case monitor.StatusPending:
+		out.Status, out.Pending = string(monitor.StatusUp), true
+	case monitor.StatusDown, monitor.StatusUnknown:
+	default:
+		out.Status = string(monitor.StatusUnknown)
+	}
+	return out
 }
 
 func presentDatabase(v monitor.View, now time.Time, full bool) DatabaseResponse {
@@ -309,10 +373,21 @@ func (h *Handler) ListDatabases(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	ids := make([]string, 0, len(views))
+	for _, v := range views {
+		ids = append(ids, v.ID)
+	}
+	beats, err := store.RecentHeartbeats(r.Context(), ids, DatabaseListHeartbeats)
+	if err != nil {
+		return err
+	}
 	now := time.Now()
 	out := ListDatabasesResponse{Databases: make([]DatabaseResponse, 0, len(views))}
 	for _, v := range views {
 		d := presentDatabase(v, now, full)
+		for _, b := range beats[v.ID] {
+			d.Heartbeats = append(d.Heartbeats, presentDatabaseHeartbeat(b))
+		}
 		switch d.Status {
 		case string(monitor.StatusUp):
 			out.Summary.Up++
@@ -347,6 +422,97 @@ func (h *Handler) GetDatabase(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	httpx.JSON(w, r, http.StatusOK, presentDatabase(v, time.Now(), full))
+	return nil
+}
+
+// DatabaseListHeartbeats is how many checks each listed database carries.
+const DatabaseListHeartbeats = 30
+
+// DatabaseHeartbeats returns a database's last ?limit checks (default 90,
+// at most 500, within 30 days), oldest first.
+func (h *Handler) DatabaseHeartbeats(w http.ResponseWriter, r *http.Request) error {
+	const op = "v1.Handler.DatabaseHeartbeats"
+	store, _, err := h.databaseReader(r, op)
+	if err != nil {
+		return err
+	}
+	limit, err := monitorIntParam(r, "limit", 90, 1, 500)
+	if err != nil {
+		return err
+	}
+	v, err := store.GetMonitor(r.Context(), r.PathValue("databaseID"))
+	if err != nil {
+		return err
+	}
+	beats, err := store.Heartbeats(r.Context(), v.ID, time.Now().Add(-30*24*time.Hour), limit)
+	if err != nil {
+		return err
+	}
+	out := DatabaseHeartbeatsResponse{DatabaseID: v.ID, Heartbeats: make([]DatabaseHeartbeatResponse, 0, len(beats))}
+	for _, b := range beats {
+		out.Heartbeats = append(out.Heartbeats, presentDatabaseHeartbeat(b))
+	}
+	httpx.JSON(w, r, http.StatusOK, out)
+	return nil
+}
+
+// DatabaseHistory returns a database's uptime over 24 hours, 7 and 30 days.
+func (h *Handler) DatabaseHistory(w http.ResponseWriter, r *http.Request) error {
+	const op = "v1.Handler.DatabaseHistory"
+	store, _, err := h.databaseReader(r, op)
+	if err != nil {
+		return err
+	}
+	v, err := store.GetMonitor(r.Context(), r.PathValue("databaseID"))
+	if err != nil {
+		return err
+	}
+	u, err := store.Uptime(r.Context(), v.ID, time.Now())
+	if err != nil {
+		return err
+	}
+	httpx.JSON(w, r, http.StatusOK, DatabaseHistoryResponse{DatabaseID: v.ID,
+		Day: u.Day.Percent(), Week: u.Week.Percent(), Month: u.Month.Percent()})
+	return nil
+}
+
+// DatabaseEvents returns a database's down and recovered transitions,
+// newest first: at most ?limit (default 50, at most 200), older than
+// ?before.
+func (h *Handler) DatabaseEvents(w http.ResponseWriter, r *http.Request) error {
+	const op = "v1.Handler.DatabaseEvents"
+	store, _, err := h.databaseReader(r, op)
+	if err != nil {
+		return err
+	}
+	before, err := timeParam(r, "before", time.Now().Add(time.Second))
+	if err != nil {
+		return err
+	}
+	limit, err := monitorIntParam(r, "limit", 50, 1, 200)
+	if err != nil {
+		return err
+	}
+	v, err := store.GetMonitor(r.Context(), r.PathValue("databaseID"))
+	if err != nil {
+		return err
+	}
+	events, err := store.Events(r.Context(), v.ID, before, limit)
+	if err != nil {
+		return err
+	}
+	out := DatabaseEventsResponse{DatabaseID: v.ID, Events: make([]DatabaseEventResponse, 0, len(events))}
+	for _, e := range events {
+		if e.Kind != monitor.EventDown && e.Kind != monitor.EventUp {
+			continue
+		}
+		d := DatabaseEventResponse{ID: e.ID, Time: e.Time, Kind: string(e.Kind), Error: databaseError(e.Failure)}
+		if e.Kind == monitor.EventUp {
+			d.DurationSeconds = e.DurationSeconds
+		}
+		out.Events = append(out.Events, d)
+	}
+	httpx.JSON(w, r, http.StatusOK, out)
 	return nil
 }
 

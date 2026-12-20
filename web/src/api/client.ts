@@ -8,6 +8,9 @@ import type {
   CreateUserResponse,
   CurrentUser,
   Database,
+  DatabaseEventsResponse,
+  DatabaseHeartbeatsResponse,
+  DatabaseHistoryResponse,
   DatabaseImportRequest,
   DatabaseImportResponse,
   DatabaseRequest,
@@ -685,6 +688,18 @@ export async function deleteDatabase(id: string): Promise<void> {
 /** Checks a saved database once, with its stored credentials. */
 export async function testDatabase(id: string): Promise<DatabaseTestResponse> {
   return sendJSON<DatabaseTestResponse>(`${databasePath(id)}/test`, "POST", {});
+}
+
+export async function fetchDatabaseHeartbeats(id: string, limit: number, signal?: AbortSignal): Promise<DatabaseHeartbeatsResponse> {
+  return apiGet<DatabaseHeartbeatsResponse>(`${databasePath(id)}/heartbeats?limit=${limit}`, signal ? { signal } : {});
+}
+
+export async function fetchDatabaseHistory(id: string, signal?: AbortSignal): Promise<DatabaseHistoryResponse> {
+  return apiGet<DatabaseHistoryResponse>(`${databasePath(id)}/history`, signal ? { signal } : {});
+}
+
+export async function fetchDatabaseEvents(id: string, signal?: AbortSignal): Promise<DatabaseEventsResponse> {
+  return apiGet<DatabaseEventsResponse>(`${databasePath(id)}/events?limit=20`, signal ? { signal } : {});
 }
 
 /** Validates, tests or saves lines of "name,type,connection string". */

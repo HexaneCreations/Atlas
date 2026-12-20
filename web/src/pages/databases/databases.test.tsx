@@ -5,7 +5,8 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
 import { databaseKeys } from "../../api/queries";
 import type {
-  CurrentUser, Database, DatabaseImportRequest, DatabaseImportResponse, ListDatabasesResponse,
+  CurrentUser, Database, DatabaseEventsResponse, DatabaseHeartbeat, DatabaseHistoryResponse, DatabaseImportRequest,
+  DatabaseImportResponse, ListDatabasesResponse,
 } from "../../api/types";
 import { AuthProvider } from "../../auth/AuthContext";
 import { ToastProvider } from "../../components/Toast";
@@ -14,12 +15,16 @@ import { NAV_PAGES } from "../../shell/pages";
 import { DatabasesPage } from "../DatabasesPage";
 import { AttentionRequired } from "../overview/AttentionRequired";
 import { computeFindings, type Inputs } from "../overview/findings";
-import { StatusChips } from "./DatabaseTable";
+import { DatabaseHeartbeatBar } from "./DatabaseHistory";
+import { DatabaseDetail, StatusChips } from "./DatabaseTable";
 import { ImportPreview } from "./ImportDialog";
 import {
   NO_DATABASE_FILTERS,
   asksUnencrypted,
+  beatTone,
+  beatsSummary,
   checkImport,
+  describeBeat,
   detectType,
   filterDatabases,
   mergeImportLines,
@@ -399,5 +404,106 @@ describe("mergeImportLines", () => {
   it("keeps no name for an invalid line, even if the API sent one", () => {
     const rows = mergeImportLines([], [{ number: 7, text: "secret" }], [{ line: 1, valid: false, error: "bad", name: "leak" }]);
     expect(rows).toEqual([{ number: 7, valid: false, error: "Bad." }]);
+  });
+});
+
+const AUTH_ERR = { class: "auth", message: "Login failed: check the username and password.", level: "warning" };
+
+function beat(i: number, over: Partial<DatabaseHeartbeat> = {}): DatabaseHeartbeat {
+  return {
+    time: new Date(Date.UTC(2026, 11, 20, 9, i)).toISOString(),
+    status: "up", pending: false, latency_ms: 10 + i, error: null, ...over,
+  };
+}
+
+const mixedBeats = [
+  beat(1),
+  beat(2, { pending: true, latency_ms: null, error: AUTH_ERR }),
+  beat(3, { status: "down", latency_ms: null, error: AUTH_ERR }),
+  beat(4, { status: "unknown", latency_ms: null, error: { class: "connect", message: "Cannot reach the host.", level: "critical" } }),
+  beat(5),
+];
+
+describe("the heartbeat bar", () => {
+  it("colours each check: green up, amber rechecking, red down, grey unknown", () => {
+    expect(mixedBeats.map(beatTone)).toEqual(["up", "pending", "down", "unknown", "up"]);
+    const html = renderToStaticMarkup(<DatabaseHeartbeatBar beats={mixedBeats} />);
+    const blocks = [...html.matchAll(/data-beat="(\w+)"[^>]*class="[^"]*(bg-[\w/-]+)"/g)].map((m) => `${m[1]}:${m[2]}`);
+    expect(blocks).toEqual(["up:bg-success", "pending:bg-warning", "down:bg-danger", "unknown:bg-text-muted/40", "up:bg-success"]);
+  });
+
+  it("pads to the slot count and keeps only the newest checks", () => {
+    const pad = (html: string) => (html.match(/rounded-sm bg-surface-hover/g) ?? []).length;
+    expect(pad(renderToStaticMarkup(<DatabaseHeartbeatBar beats={mixedBeats} />))).toBe(25);
+    const many = Array.from({ length: 40 }, (_, i) => beat(i));
+    const html = renderToStaticMarkup(<DatabaseHeartbeatBar beats={many} />);
+    expect((html.match(/data-beat=/g) ?? []).length).toBe(30);
+    expect(html).not.toContain(`${10 + 9} ms`);
+    expect(html).toContain(`${10 + 39} ms`);
+  });
+
+  it("explains each check in plain words", () => {
+    const t = (iso: string) => iso.slice(11, 16);
+    expect(mixedBeats.map((b) => describeBeat(b, t))).toEqual([
+      "09:01 · Up · 11 ms",
+      "09:02 · Failed, rechecking · Login failed: check the username and password.",
+      "09:03 · Down · Login failed: check the username and password.",
+      "09:04 · Unknown: Atlas could not judge this check",
+      "09:05 · Up · 15 ms",
+    ]);
+    expect(beatsSummary(mixedBeats)).toBe("Last 5 checks: 2 up, 1 down, 1 failed and rechecked, 1 unknown");
+    expect(beatsSummary([])).toBe("No checks yet");
+    expect(renderToStaticMarkup(<DatabaseHeartbeatBar beats={[]} />)).toContain('aria-label="No checks yet"');
+  });
+
+  it("appears on every row of the table", () => {
+    const html = renderPage(user(), list([db({ heartbeats: mixedBeats }), downDB()]));
+    expect(html).toContain("Recent checks");
+    expect(html).toContain('aria-label="Last 5 checks: 2 up, 1 down, 1 failed and rechecked, 1 unknown"');
+    expect(html).toContain('aria-label="No checks yet"');
+  });
+});
+
+describe("the detail panel", () => {
+  const history: DatabaseHistoryResponse = { database_id: "d1", uptime_24h: 99.5, uptime_7d: 97.25, uptime_30d: null };
+  const events: DatabaseEventsResponse = {
+    database_id: "d1",
+    events: [
+      { id: "e2", time: "2026-12-20T09:05:00Z", kind: "up", error: null, duration_seconds: 120 },
+      { id: "e1", time: "2026-12-20T09:03:00Z", kind: "down", error: AUTH_ERR, duration_seconds: null },
+    ],
+  };
+
+  function renderDetail(seed: { beats?: DatabaseHeartbeat[]; history?: DatabaseHistoryResponse; events?: DatabaseEventsResponse }) {
+    const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false, staleTime: Infinity } } });
+    if (seed.beats) client.setQueryData(databaseKeys.heartbeats("d1"), { database_id: "d1", heartbeats: seed.beats });
+    if (seed.history) client.setQueryData(databaseKeys.history("d1"), seed.history);
+    if (seed.events) client.setQueryData(databaseKeys.events("d1"), seed.events);
+    return renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <DatabaseDetail database={db()} onClose={() => undefined} />
+      </QueryClientProvider>,
+    );
+  }
+
+  it("shows uptime, a 90-check bar and the recent events", () => {
+    const html = renderDetail({ beats: mixedBeats, history, events });
+    expect(html).toMatch(/24 hours.*99\.50%.*7 days.*97\.25%.*30 days.*—/s);
+    expect(html).toContain("Last 90 checks");
+    expect((html.match(/rounded-sm bg-surface-hover/g) ?? []).length).toBe(85);
+    expect(html).toMatch(/Recovered.*after 2m.*Went down.*Login failed/s);
+  });
+
+  it("says when it has never gone down, and waits while loading", () => {
+    const quiet = renderDetail({ beats: [], history, events: { database_id: "d1", events: [] } });
+    expect(quiet).toContain("It has not gone down yet");
+    const loading = renderDetail({});
+    expect(loading).toContain("Uptime");
+    expect(loading).not.toContain("99.50%");
+  });
+
+  it("never shows a credential", () => {
+    const html = renderDetail({ beats: mixedBeats, history, events });
+    for (const s of SECRETS) expect(html).not.toContain(s);
   });
 });

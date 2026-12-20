@@ -17,6 +17,9 @@ import {
   createDatabase,
   createMonitor,
   deleteDatabase,
+  fetchDatabaseEvents,
+  fetchDatabaseHeartbeats,
+  fetchDatabaseHistory,
   fetchDatabases,
   testDatabase,
   updateDatabase,
@@ -1198,7 +1201,37 @@ export function useDeleteMonitorGroup() {
 export const databaseKeys = {
   all: ["databases"] as const,
   list: ["databases", "list"] as const,
+  heartbeats: (id: string) => ["databases", "heartbeats", id] as const,
+  history: (id: string) => ["databases", "history", id] as const,
+  events: (id: string) => ["databases", "events", id] as const,
 };
+
+/** How many checks the detail view's bar shows. */
+export const DATABASE_DETAIL_BEATS = 90;
+
+export function useDatabaseHeartbeats(id: string) {
+  return useQuery({
+    queryKey: databaseKeys.heartbeats(id),
+    queryFn: ({ signal }) => fetchDatabaseHeartbeats(id, DATABASE_DETAIL_BEATS, signal),
+    refetchInterval: MONITOR_REFRESH_MS,
+  });
+}
+
+export function useDatabaseHistory(id: string) {
+  return useQuery({
+    queryKey: databaseKeys.history(id),
+    queryFn: ({ signal }) => fetchDatabaseHistory(id, signal),
+    refetchInterval: MONITOR_REFRESH_MS * 3,
+  });
+}
+
+export function useDatabaseEvents(id: string) {
+  return useQuery({
+    queryKey: databaseKeys.events(id),
+    queryFn: ({ signal }) => fetchDatabaseEvents(id, signal),
+    refetchInterval: MONITOR_REFRESH_MS * 3,
+  });
+}
 
 /** Every database monitor. `enabled` false skips the request, for a caller
  *  without the databases page. */

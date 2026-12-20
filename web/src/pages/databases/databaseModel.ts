@@ -1,6 +1,7 @@
 import { ApiError } from "../../api/client";
 import type {
   Database,
+  DatabaseHeartbeat,
   DatabaseImportLine,
   DatabaseImportRequest,
   DatabaseImportResponse,
@@ -33,6 +34,38 @@ export function displayStatus(d: Pick<Database, "status" | "pending">): { label:
   if (d.status === "up") return { label: "Up", tone: "success" };
   if (d.status === "down") return { label: "Down", tone: "danger" };
   return { label: "Unknown", tone: "neutral" };
+}
+
+// ------------------------------------------------------------ heartbeats ----
+
+export type BeatTone = "up" | "pending" | "down" | "unknown";
+
+/** A check's colour: a failed check being confirmed is not shown as up. */
+export function beatTone(b: Pick<DatabaseHeartbeat, "status" | "pending">): BeatTone {
+  return b.pending ? "pending" : b.status;
+}
+
+/** A check in words: time, outcome, latency or the plain-language error. */
+export function describeBeat(b: DatabaseHeartbeat, formatTime: (iso: string) => string): string {
+  const parts = [formatTime(b.time)];
+  if (b.pending) parts.push("Failed, rechecking");
+  else if (b.status === "up") parts.push("Up");
+  else if (b.status === "down") parts.push("Down");
+  else parts.push("Unknown: Atlas could not judge this check");
+  if (b.latency_ms !== null) parts.push(`${b.latency_ms} ms`);
+  if (b.error && b.status !== "unknown") parts.push(b.error.message);
+  return parts.join(" · ");
+}
+
+/** The bar's summary for screen readers. */
+export function beatsSummary(beats: readonly DatabaseHeartbeat[]): string {
+  if (beats.length === 0) return "No checks yet";
+  const n = { up: 0, pending: 0, down: 0, unknown: 0 };
+  for (const b of beats) n[beatTone(b)]++;
+  const parts = [`${n.up} up`, `${n.down} down`];
+  if (n.pending > 0) parts.push(`${n.pending} failed and rechecked`);
+  if (n.unknown > 0) parts.push(`${n.unknown} unknown`);
+  return `Last ${beats.length} checks: ${parts.join(", ")}`;
 }
 
 export interface DatabaseFilters {
