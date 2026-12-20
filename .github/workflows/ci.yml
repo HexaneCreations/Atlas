@@ -600,6 +600,7 @@ jobs:
             ATLAS_PUBLIC_HOSTNAME=${{ vars.ATLAS_PUBLIC_HOSTNAME }}
             ATLAS_NODE_ID=${{ vars.ATLAS_NODE_ID }}
             ATLAS_COLLECTION_ENABLED=${{ vars.ATLAS_COLLECTION_ENABLED }}
+            ATLAS_MONITORING_DATABASE_ALLOW_LIST=${{ vars.ATLAS_MONITORING_DATABASE_ALLOW_LIST }}
             ENVEOF
 
             # The one credential this workflow writes to disk; .env.prod's
