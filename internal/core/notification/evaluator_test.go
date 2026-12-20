@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"maps"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -1365,5 +1366,38 @@ func TestBaselineWritesDoNotLogTransitionsAtInfo(t *testing.T) {
 	h.wantKinds(KindFiring)
 	if got := logs.transitionsAt(slog.LevelInfo); got == 0 {
 		t.Error("a real firing transition was not logged at INFO")
+	}
+}
+
+// TestEvaluatorStopRightAfterRunStartsWaitsForRun is the regression test for a race CI caught under -race: Run
+// published stopCh before registering with the WaitGroup, so a Stop landing
+// in that window could Wait concurrently with Run's Add and return before
+// Run had exited.
+func TestEvaluatorStopRightAfterRunStartsWaitsForRun(t *testing.T) {
+	e := NewEvaluator(EvaluatorOptions{})
+	ctx := context.Background()
+	for i := 0; i < 500; i++ {
+		exited := make(chan struct{})
+		go func() {
+			defer close(exited)
+			e.Run(ctx)
+		}()
+		// Stop as soon as Run has published its stop channel — the
+		// narrowest window in which Stop can observe a running Run.
+		for {
+			e.mu.Lock()
+			started := e.stopCh != nil
+			e.mu.Unlock()
+			if started {
+				break
+			}
+			runtime.Gosched()
+		}
+		e.Stop()
+		select {
+		case <-exited:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("iteration %d: Run did not exit after Stop", i)
+		}
 	}
 }

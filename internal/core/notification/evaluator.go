@@ -241,12 +241,13 @@ func NewEvaluator(opts EvaluatorOptions) *Evaluator {
 
 // Run evaluates on a timer until ctx is cancelled or Stop is called.
 func (e *Evaluator) Run(ctx context.Context) {
+	// Add before publishing stopCh: once Stop can see stopCh it may Wait,
+	// and Wait must not run concurrently with an Add from a zero count.
 	e.mu.Lock()
+	e.wg.Add(1)
 	stopCh := make(chan struct{})
 	e.stopCh = stopCh
 	e.mu.Unlock()
-
-	e.wg.Add(1)
 	defer e.wg.Done()
 
 	ticker := time.NewTicker(e.interval)

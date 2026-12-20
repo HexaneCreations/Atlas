@@ -2,6 +2,7 @@ package incident
 
 import (
 	"context"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -442,5 +443,38 @@ func TestResolveQuietClosesStaleIncidentsOnly(t *testing.T) {
 	}
 	if fresh.Status != StatusOpen {
 		t.Fatalf("expected the recently updated incident to stay open, got %s", fresh.Status)
+	}
+}
+
+// TestStopRightAfterRunStartsWaitsForRun is the regression test for a race CI caught under -race: Run
+// published stopCh before registering with the WaitGroup, so a Stop landing
+// in that window could Wait concurrently with Run's Add and return before
+// Run had exited.
+func TestStopRightAfterRunStartsWaitsForRun(t *testing.T) {
+	e := testEngine(newFakeStore())
+	ctx := context.Background()
+	for i := 0; i < 500; i++ {
+		exited := make(chan struct{})
+		go func() {
+			defer close(exited)
+			e.Run(ctx)
+		}()
+		// Stop as soon as Run has published its stop channel — the
+		// narrowest window in which Stop can observe a running Run.
+		for {
+			e.mu.Lock()
+			started := e.stopCh != nil
+			e.mu.Unlock()
+			if started {
+				break
+			}
+			runtime.Gosched()
+		}
+		e.Stop()
+		select {
+		case <-exited:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("iteration %d: Run did not exit after Stop", i)
+		}
 	}
 }
