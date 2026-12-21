@@ -101,10 +101,10 @@ func TestTeamsCardForAMonitorHasNoNodeFields(t *testing.T) {
 	card := adaptiveCard(monitorDelivery())
 	raw, _ := json.Marshal(card)
 	body := string(raw)
-	if !strings.Contains(body, "Recovered: Website down") {
-		t.Errorf("title lacks the Recovered prefix: %s", body)
+	if !strings.Contains(body, "Recovered: Shop is up again") {
+		t.Errorf("title is not the plain-language recovery: %s", body)
 	}
-	for _, want := range []string{`"Website"`, `"Shop"`, `"shop.example.com"`, `"200"`, `"85 ms"`, `"Down since"`, `"1 h 2 min"`} {
+	for _, want := range []string{`"Website"`, `"Shop"`, `"shop.example.com"`, `"200"`, `"85 ms"`, `"Down for"`, `"1h 2m"`, `"Resolved"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("card lacks %s: %s", want, body)
 		}
@@ -123,7 +123,8 @@ func TestTeamsCardForCertExpiryShowsDaysAndDate(t *testing.T) {
 		Severity: SeverityCritical, Title: "Certificate expiring", Message: "m",
 		Details: MonitorDetails{CertExpiresAt: &expires, CertDaysLeft: ptrInt(2)}}
 	raw, _ := json.Marshal(adaptiveCard(d))
-	for _, want := range []string{"Escalated: Certificate expiring", `"Days remaining"`, `"2"`, "2026-04-02 12:00 UTC"} {
+	for _, want := range []string{"Escalated: Certificate expiring: Shop", `"Days remaining"`, `"2"`,
+		"Certificate expires {{DATE(2026-04-02T12:00:00Z, SHORT)}} at {{TIME(2026-04-02T12:00:00Z)}}"} {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("card lacks %s: %s", want, raw)
 		}

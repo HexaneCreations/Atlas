@@ -3,7 +3,6 @@ package notification
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 )
@@ -122,8 +121,11 @@ func TestContainerExitNonZeroFiresOnceAndRecovers(t *testing.T) {
 		t.Errorf("notification = %+v", n)
 	}
 	if want := "container web (compose project shop, service svc-web) exited with code 137 " +
-		"(killed: usually out of memory or a stop timeout)"; n.Message != want {
+		"(killed or out of memory)"; n.Message != want {
 		t.Errorf("message = %q, want %q (the node is its own field)", n.Message, want)
+	}
+	if n.Details.ExitCode == nil || *n.Details.ExitCode != 137 {
+		t.Errorf("details = %+v, want exit code 137", n.Details)
 	}
 
 	h.ticks(10) // still down
@@ -138,6 +140,12 @@ func TestContainerExitNonZeroFiresOnceAndRecovers(t *testing.T) {
 	h.wantKinds(KindFiring, KindRecovered)
 	if msg := h.notifier.all()[1].Message; msg != "container web (compose project shop, service svc-web) is running" {
 		t.Errorf("recovered message = %q, want it to say the container is running", msg)
+	}
+	// Down from the tick that saw the exit to the tick that saw it running
+	// again (eleven ticks), not to the end of the recovery hold.
+	rec := h.notifier.all()[1].Details
+	if want := int(11 * tickEvery / time.Second); rec.OutageSeconds == nil || *rec.OutageSeconds != want || rec.ExitCode != nil {
+		t.Errorf("recovered details = %+v, want an outage of %d s and no exit code", rec, want)
 	}
 	h.wantState(TriggerContainerExit, "web", StateOK)
 }
@@ -601,9 +609,18 @@ func TestWorkloadsWithoutAnIntervalAreNotEvaluated(t *testing.T) {
 }
 
 func TestExitCodeText(t *testing.T) {
-	for code, want := range map[int]string{137: "killed", 143: "SIGTERM", 2: "2"} {
-		if got := exitCodeText(code); !strings.Contains(got, want) {
-			t.Errorf("exitCodeText(%d) = %q, want it to mention %q", code, got, want)
+	for code, want := range map[int]string{
+		0:   "0 (stopped normally)",
+		1:   "1 (application error)",
+		137: "137 (killed or out of memory)",
+		139: "139 (crashed: segmentation fault)",
+		143: "143 (stopped by a signal)",
+		2:   "2",
+		255: "255",
+		-1:  "-1",
+	} {
+		if got := exitCodeText(code); got != want {
+			t.Errorf("exitCodeText(%d) = %q, want %q", code, got, want)
 		}
 	}
 }
@@ -621,7 +638,7 @@ func TestContainerExitFlappingMessageSaysWhy(t *testing.T) {
 	h.wantKinds(KindFiring, KindRecovered, KindFlapping)
 
 	const exited = "container web (compose project shop, service svc-web) exited with code 137 " +
-		"(killed: usually out of memory or a stop timeout)"
+		"(killed or out of memory)"
 	sent := h.notifier.all()
 	if sent[0].Message != exited {
 		t.Errorf("firing message = %q, want %q", sent[0].Message, exited)

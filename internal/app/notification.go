@@ -38,6 +38,9 @@ type notificationPipeline struct {
 	// probeOffline reports the website prober's own loss of connectivity;
 	// set once in app.New, before Start.
 	probeOffline func() bool
+	// publicURL is https://<public_hostname>, which Teams cards link to;
+	// "" when no public hostname is configured. Set once in app.New.
+	publicURL string
 
 	mu        sync.RWMutex
 	engine    *corenotification.Engine
@@ -71,7 +74,7 @@ func (p *notificationPipeline) Start(ctx context.Context) error {
 		MonitorChannels: monitorRepo,
 		MonitorInfo:     monitorRepo,
 		Senders: map[corenotification.ChannelType]corenotification.Sender{
-			corenotification.ChannelTeams:   corenotification.NewTeamsSender(),
+			corenotification.ChannelTeams:   corenotification.NewTeamsSender().WithPublicURL(p.publicURL),
 			corenotification.ChannelWebhook: corenotification.NewWebhookSender(),
 		},
 	})

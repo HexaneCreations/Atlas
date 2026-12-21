@@ -397,15 +397,29 @@ func containerName(name string, labels map[string]string) string {
 	return fmt.Sprintf("container %s (compose %s)", name, strings.Join(parts, ", "))
 }
 
+// exitCodeText is an exit code with its plain-language meaning, when
+// Atlas knows one: "137 (killed or out of memory)".
 func exitCodeText(code int) string {
-	switch code {
-	case 137:
-		return "137 (killed: usually out of memory or a stop timeout)"
-	case 143:
-		return "143 (SIGTERM)"
-	default:
-		return fmt.Sprint(code)
+	if m := exitCodeMeaning(code); m != "" {
+		return fmt.Sprintf("%d (%s)", code, m)
 	}
+	return fmt.Sprint(code)
+}
+
+func exitCodeMeaning(code int) string {
+	switch code {
+	case 0:
+		return "stopped normally"
+	case 1:
+		return "application error"
+	case 137:
+		return "killed or out of memory"
+	case 139:
+		return "crashed: segmentation fault"
+	case 143:
+		return "stopped by a signal"
+	}
+	return ""
 }
 
 // sameState reports whether writing next over current would change nothing

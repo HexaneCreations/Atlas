@@ -668,6 +668,8 @@ func (e *Evaluator) evaluateSubjectWithTitle(
 		}
 		if ref.details != nil {
 			n.Details = ref.details(kind, current)
+		} else {
+			n.Details = nodeDetails(trigger, kind, current, value)
 		}
 		if err := e.notifier.Notify(ctx, n); err != nil {
 			e.logger.ErrorContext(ctx, "could not enqueue a notification",
@@ -703,6 +705,27 @@ func (e *Evaluator) evaluateSubjectWithTitle(
 	e.logger.Log(ctx, level, "notification state transition",
 		slog.String("trigger", string(trigger)), ref.attr(), slog.String("state", string(next.State)))
 	return next.State
+}
+
+// nodeDetails are a node notification's facts: on recovery, when the
+// condition began and how long it lasted (until it cleared, not until the
+// recovery hold ended); on a container_exit, the exit code.
+func nodeDetails(trigger Trigger, kind Kind, current State, value *float64) MonitorDetails {
+	var d MonitorDetails
+	switch {
+	case kind == KindRecovered:
+		start := current.StateSince
+		if current.ConditionSince != nil {
+			start = *current.ConditionSince
+		}
+		if secs := int(current.StateSince.Sub(start).Seconds()); secs >= 0 && !start.IsZero() {
+			d.DownSince, d.OutageSeconds = &start, &secs
+		}
+	case trigger == TriggerContainerExit && value != nil:
+		code := int(*value)
+		d.ExitCode = &code
+	}
+	return d
 }
 
 // subjectRef is whose state evaluateSubjectWithTitle advances: a node, or a

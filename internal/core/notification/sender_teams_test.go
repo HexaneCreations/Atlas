@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -37,8 +38,8 @@ func teamsSecretJSON(url string) string {
 // TestTeamsSenderPayloadShape is a snapshot test of the envelope and
 // Adaptive Card shape the brief specifies: {"type":"message","attachments":
 // [{"contentType":"application/vnd.microsoft.card.adaptive","contentUrl":
-// null,"content": <card>}]}, with the card showing severity, trigger, node,
-// and subject as facts and the delivery's title/message as its body.
+// null,"content": <card>}]}, with the card showing severity, node and
+// subject as facts and the delivery's title/message as its body.
 func TestTeamsSenderPayloadShape(t *testing.T) {
 	// Not t.Parallel(): mutates TeamsAllowedHostSuffixes, see
 	// allowTestServerHost.
@@ -114,7 +115,7 @@ func TestTeamsSenderPayloadShape(t *testing.T) {
 	if !ok {
 		t.Fatalf("facts = %v, want a list", factSet["facts"])
 	}
-	want := map[string]string{"Severity": "critical", "Trigger": "disk_pct", "Node": "node-7", "Subject": "/var"}
+	want := map[string]string{"Severity": "critical", "Node": "node-7", "Subject": "/var"}
 	got := map[string]string{}
 	for _, f := range facts {
 		fact, ok := f.(map[string]any)
@@ -132,8 +133,13 @@ func TestTeamsSenderPayloadShape(t *testing.T) {
 	}
 
 	bodyText := joinTextBlocks(body)
-	if !strings.Contains(bodyText, d.Title) || !strings.Contains(bodyText, d.Message) {
-		t.Errorf("card body text %q does not contain both the delivery's title and message", bodyText)
+	if !strings.Contains(bodyText, "Disk usage high: /var on node-7") || !strings.Contains(bodyText, d.Message) {
+		t.Errorf("card body text %q does not contain both the plain-language title and the message", bodyText)
+	}
+	for _, f := range facts {
+		if fact, _ := f.(map[string]any); fact["title"] == "Trigger" {
+			t.Errorf("card still has a Trigger row: %v", facts)
+		}
 	}
 }
 
@@ -227,7 +233,8 @@ func containerExitDelivery() Delivery {
 		EventID: "evt-1", Kind: KindFiring, Trigger: TriggerContainerExit,
 		NodeID: "b53fd026994b1bf7c0ffee0123456789", NodeName: "web-01", NodeAddress: "203.0.113.7",
 		Subject: "atlas-alert-test", Severity: SeverityCritical, Title: "Container exited",
-		Message:   "container atlas-alert-test exited with code 137 (killed: usually out of memory or a stop timeout)",
+		Details:   MonitorDetails{ExitCode: ptrInt(137)},
+		Message:   "container atlas-alert-test exited with code 137 (killed or out of memory)",
 		CreatedAt: time.Date(2026, 11, 26, 9, 41, 7, 0, time.FixedZone("IST", 5*3600+1800)),
 	}
 }
@@ -240,9 +247,16 @@ func TestAdaptiveCardFiringContainerExitGolden(t *testing.T) {
     {
       "color": "Attention",
       "size": "Medium",
-      "text": "Container exited",
+      "text": "Container stopped: atlas-alert-test",
       "type": "TextBlock",
       "weight": "Bolder",
+      "wrap": true
+    },
+    {
+      "isSubtle": true,
+      "spacing": "None",
+      "text": "Fired {{DATE(2026-11-26T04:11:07Z, SHORT)}} at {{TIME(2026-11-26T04:11:07Z)}}",
+      "type": "TextBlock",
       "wrap": true
     },
     {
@@ -252,12 +266,8 @@ func TestAdaptiveCardFiringContainerExitGolden(t *testing.T) {
           "value": "critical"
         },
         {
-          "title": "Trigger",
-          "value": "container_exit"
-        },
-        {
           "title": "Node",
-          "value": "web-01 (b53fd026…)"
+          "value": "web-01"
         },
         {
           "title": "Address",
@@ -268,18 +278,19 @@ func TestAdaptiveCardFiringContainerExitGolden(t *testing.T) {
           "value": "atlas-alert-test"
         },
         {
-          "title": "Time",
-          "value": "2026-11-26 04:11 UTC"
+          "title": "Exit code",
+          "value": "137 (killed or out of memory)"
         }
       ],
       "type": "FactSet"
     },
     {
-      "text": "container atlas-alert-test exited with code 137 (killed: usually out of memory or a stop timeout)",
+      "text": "container atlas-alert-test exited with code 137 (killed or out of memory)",
       "type": "TextBlock",
       "wrap": true
     }
   ],
+  "fallbackText": "Container stopped: atlas-alert-test\ncontainer atlas-alert-test exited with code 137 (killed or out of memory)\n2026-11-26 04:11 UTC",
   "type": "AdaptiveCard",
   "version": "1.4"
 }`
@@ -304,13 +315,11 @@ func TestAdaptiveCardTestNotificationGolden(t *testing.T) {
       "wrap": true
     },
     {
-      "facts": [
-        {
-          "title": "Time",
-          "value": "2026-11-26 04:11 UTC"
-        }
-      ],
-      "type": "FactSet"
+      "isSubtle": true,
+      "spacing": "None",
+      "text": "Sent {{DATE(2026-11-26T04:11:00Z, SHORT)}} at {{TIME(2026-11-26T04:11:00Z)}}",
+      "type": "TextBlock",
+      "wrap": true
     },
     {
       "text": "This is a test of the \"ops\" notification channel.",
@@ -318,6 +327,7 @@ func TestAdaptiveCardTestNotificationGolden(t *testing.T) {
       "wrap": true
     }
   ],
+  "fallbackText": "Atlas test notification\nThis is a test of the \"ops\" notification channel.\n2026-11-26 04:11 UTC",
   "type": "AdaptiveCard",
   "version": "1.4"
 }`
@@ -325,8 +335,7 @@ func TestAdaptiveCardTestNotificationGolden(t *testing.T) {
 		t.Errorf("card =\n%s\nwant\n%s", got, want)
 	}
 
-	// With no time either, the card has no FactSet at all, never empty rows.
-	d.CreatedAt = time.Time{}
+	// A test card never has a FactSet, never empty rows.
 	if got := cardJSON(t, d); strings.Contains(got, "FactSet") {
 		t.Errorf("a card with no facts still has a FactSet:\n%s", got)
 	}
@@ -365,8 +374,8 @@ func TestAdaptiveCardNodeFallbackAndOptionalFacts(t *testing.T) {
 	}
 
 	d.NodeName = "db"
-	if got := cardFacts(t, d)["Node"]; got != "db (b53fd026…)" {
-		t.Errorf("Node = %q, want the name with the short id", got)
+	if got := cardFacts(t, d)["Node"]; got != "db" {
+		t.Errorf("Node = %q, want the name only", got)
 	}
 	d.NodeAddress = "198.51.100.4"
 	if got := cardFacts(t, d)["Address"]; got != "198.51.100.4" {
@@ -382,11 +391,11 @@ func TestAdaptiveCardTitleAndColourFollowKind(t *testing.T) {
 		wantTitle string
 		wantColor any
 	}{
-		{KindFiring, SeverityCritical, "Container exited", "Attention"},
-		{KindFiring, SeverityWarning, "Container exited", "Warning"},
-		{KindEscalated, SeverityCritical, "Escalated: Container exited", "Attention"},
-		{KindRecovered, SeverityCritical, "Recovered: Container exited", "Good"},
-		{KindFlapping, SeverityCritical, "Flapping: Container exited", nil},
+		{KindFiring, SeverityCritical, "Container stopped: atlas-alert-test", "Attention"},
+		{KindFiring, SeverityWarning, "Container stopped: atlas-alert-test", "Warning"},
+		{KindEscalated, SeverityCritical, "Escalated: Container stopped: atlas-alert-test", "Attention"},
+		{KindRecovered, SeverityCritical, "Recovered: atlas-alert-test is running again", "Good"},
+		{KindFlapping, SeverityCritical, "Flapping: Container stopped: atlas-alert-test", nil},
 		{KindTest, "", "Container exited", nil},
 	} {
 		d := containerExitDelivery()
@@ -396,5 +405,145 @@ func TestAdaptiveCardTitleAndColourFollowKind(t *testing.T) {
 			t.Errorf("%s/%s: title %q colour %v, want %q colour %v",
 				tc.kind, tc.severity, title["text"], title["color"], tc.wantTitle, tc.wantColor)
 		}
+	}
+}
+
+func TestAdaptiveCardTitlesForEveryTrigger(t *testing.T) {
+	t.Parallel()
+	node := Delivery{NodeID: "n1", NodeName: "web-01"}
+	mon := Delivery{MonitorID: "m1", MonitorName: "Shop"}
+	for _, tc := range []struct {
+		base          Delivery
+		trigger       Trigger
+		subject       string
+		firing, recov string
+	}{
+		{node, TriggerNodeDown, "", "Node unreachable: web-01", "Recovered: web-01 is reporting again"},
+		{node, TriggerDiskPct, "/var", "Disk usage high: /var on web-01", "Recovered: /var on web-01 is back below the threshold"},
+		{node, TriggerRAMPct, "", "Memory usage high: web-01", "Recovered: web-01 memory is back below the threshold"},
+		{node, TriggerContainerExit, "api", "Container stopped: api", "Recovered: api is running again"},
+		{node, TriggerContainerRestart, "api", "Container restarting: api", "Recovered: api has stopped restarting"},
+		{node, TriggerServiceFailed, "nginx.service", "Service down: nginx.service", "Recovered: nginx.service is running again"},
+		{mon, TriggerWebsiteDown, "", "Website down: Shop", "Recovered: Shop is up again"},
+		{mon, TriggerWebsiteCertExpiry, "", "Certificate expiring: Shop", "Recovered: Shop has a renewed certificate"},
+		{mon, TriggerDatabaseDown, "", "Database down: Shop", "Recovered: Shop is reachable again"},
+		// No subject name: the delivery's own title.
+		{node, TriggerContainerExit, "", "Container exited", "Recovered: Container exited"},
+	} {
+		d := tc.base
+		d.Trigger, d.Subject, d.Title, d.Kind = tc.trigger, tc.subject, "Container exited", KindFiring
+		if got := cardTitle(d); got != tc.firing {
+			t.Errorf("%s firing title = %q, want %q", tc.trigger, got, tc.firing)
+		}
+		d.Kind = KindRecovered
+		if got := cardTitle(d); got != tc.recov {
+			t.Errorf("%s recovered title = %q, want %q", tc.trigger, got, tc.recov)
+		}
+	}
+}
+
+func TestAdaptiveCardRecoveredShowsResolvedAndDuration(t *testing.T) {
+	t.Parallel()
+	d := containerExitDelivery()
+	d.Kind, d.Details = KindRecovered, MonitorDetails{OutageSeconds: ptrInt(5*3600 + 29*60 + 12)}
+	facts := cardFacts(t, d)
+	if facts["Status"] != "Resolved" || facts["Down for"] != "5h 29m" {
+		t.Errorf("facts = %v, want Status Resolved and Down for 5h 29m", facts)
+	}
+	if _, ok := facts["Severity"]; ok {
+		t.Errorf("a recovered card still shows the original severity: %v", facts)
+	}
+	if _, ok := facts["Exit code"]; ok {
+		t.Errorf("a recovered card shows an exit code: %v", facts)
+	}
+	if lines := cardTimeLines(d); len(lines) != 1 || !strings.HasPrefix(lines[0], "Recovered {{DATE(") {
+		t.Errorf("time lines = %q, want one Recovered line", lines)
+	}
+
+	d.Trigger = TriggerDiskPct
+	if got := cardFacts(t, d)["Lasted"]; got != "5h 29m" {
+		t.Errorf("disk recovery Lasted = %q, want 5h 29m", got)
+	}
+
+	d.Details.OutageSeconds = nil
+	if _, ok := cardFacts(t, d)["Lasted"]; ok {
+		t.Error("a recovery with no known duration still has a duration row")
+	}
+}
+
+func TestDurationText(t *testing.T) {
+	t.Parallel()
+	for secs, want := range map[int]string{
+		-5: "0s", 0: "0s", 40: "40s", 60: "1m", 12*60 + 59: "12m", 3600: "1h", 5*3600 + 29*60: "5h 29m",
+		86400: "1d", 2*86400 + 3*3600 + 59*60: "2d 3h",
+	} {
+		if got := durationText(secs); got != want {
+			t.Errorf("durationText(%d) = %q, want %q", secs, got, want)
+		}
+	}
+}
+
+func TestAdaptiveCardOpenInAtlasAction(t *testing.T) {
+	t.Parallel()
+	d := containerExitDelivery()
+	if _, ok := buildCard(d, "")["actions"]; ok {
+		t.Error("a card with no public URL has actions")
+	}
+	if _, ok := adaptiveCard(d)["actions"]; ok {
+		t.Error("adaptiveCard has actions")
+	}
+
+	for _, tc := range []struct {
+		d    Delivery
+		want string
+	}{
+		{d, "https://atlas.example.test/containers"},
+		{Delivery{Kind: KindFiring, Trigger: TriggerNodeDown, NodeID: "n1"}, "https://atlas.example.test/nodes"},
+		{Delivery{Kind: KindFiring, Trigger: TriggerRAMPct, NodeID: "n1"}, "https://atlas.example.test/nodes"},
+		{Delivery{Kind: KindFiring, Trigger: TriggerDiskPct, NodeID: "n1"}, "https://atlas.example.test/disks"},
+		{Delivery{Kind: KindFiring, Trigger: TriggerServiceFailed, NodeID: "n1"}, "https://atlas.example.test/services"},
+		{Delivery{Kind: KindRecovered, Trigger: TriggerWebsiteDown, MonitorID: "m 1"}, "https://atlas.example.test/websites?monitor=m+1"},
+		{Delivery{Kind: KindFiring, Trigger: TriggerDatabaseDown, MonitorID: "m2"}, "https://atlas.example.test/databases"},
+		{Delivery{Kind: KindTest}, "https://atlas.example.test/notifications"},
+	} {
+		actions, ok := buildCard(tc.d, "https://atlas.example.test/")["actions"].([]map[string]any)
+		if !ok || len(actions) != 1 {
+			t.Fatalf("%s: actions = %v, want one", tc.d.Trigger, actions)
+		}
+		a := actions[0]
+		if a["type"] != "Action.OpenUrl" || a["title"] != "Open in Atlas" || a["url"] != tc.want {
+			t.Errorf("%s: action = %v, want Open in Atlas to %s", tc.d.Trigger, a, tc.want)
+		}
+	}
+}
+
+// TestTeamsSenderLinksOnlyWithAPublicURL sends through TeamsSender itself,
+// with and without a public URL.
+func TestTeamsSenderLinksOnlyWithAPublicURL(t *testing.T) {
+	// Not t.Parallel(): mutates TeamsAllowedHostSuffixes, see
+	// allowTestServerHost.
+	var bodies []string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(b))
+	}))
+	defer srv.Close()
+	allowTestServerHost(t, "127.0.0.1")
+
+	channel := Channel{Type: ChannelTeams, Config: map[string]any{}}
+	for _, publicURL := range []string{"", "https://atlas.example.test"} {
+		sender := (&TeamsSender{client: srv.Client()}).WithPublicURL(publicURL)
+		if err := sender.Send(context.Background(), channel, teamsSecretJSON(srv.URL), containerExitDelivery()); err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+	}
+	if len(bodies) != 2 {
+		t.Fatalf("got %d requests, want 2", len(bodies))
+	}
+	if strings.Contains(bodies[0], "Open in Atlas") || strings.Contains(bodies[0], `"actions"`) {
+		t.Errorf("no public URL, but the card links to Atlas: %s", bodies[0])
+	}
+	if !strings.Contains(bodies[1], `"url":"https://atlas.example.test/containers"`) {
+		t.Errorf("card does not link to the containers page: %s", bodies[1])
 	}
 }

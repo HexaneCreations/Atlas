@@ -111,6 +111,9 @@ func New(cfg *config.Config, logger *slog.Logger) (*App, error) {
 
 	incidentPipe := newIncidentPipeline(logger, pool)
 	notificationPipe := newNotificationPipeline(logger, pool, notificationKey, identity.NodeID, cfg.Collection.DefaultInterval)
+	if cfg.PublicHostname != "" {
+		notificationPipe.publicURL = "https://" + cfg.PublicHostname
+	}
 	monitorPipe, err := newMonitorPipeline(logger, pool, notificationKey, cfg.Monitoring)
 	if err != nil {
 		return nil, err

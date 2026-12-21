@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
+	"time"
 
 	"github.com/hexane/atlas/internal/platform/errs"
 )
@@ -46,25 +49,48 @@ func (s TeamsSecret) Masked() map[string]any {
 	return map[string]any{"url": maskURL(s.URL)}
 }
 
-// cardTimeFormat is how the card shows a delivery's time.
+// cardTimeFormat is the UTC time in a card's plain-text fallback.
 const cardTimeFormat = "2006-01-02 15:04 UTC"
 
-// adaptiveCard builds a small, plain Adaptive Card 1.4: a kind-aware,
-// coloured title, the facts the delivery carries (any empty one left
-// out), then the rendered message.
+// cardTimestamp is a time as the strict RFC 3339 form the Adaptive Card
+// {{DATE()}} and {{TIME()}} functions accept.
+func cardTimestamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05Z") }
+
+// cardLocalTime renders t in each reader's own time zone.
+func cardLocalTime(t time.Time) string {
+	ts := cardTimestamp(t)
+	return "{{DATE(" + ts + ", SHORT)}} at {{TIME(" + ts + ")}}"
+}
+
+// adaptiveCard builds the card with no "Open in Atlas" action.
+func adaptiveCard(d Delivery) map[string]any { return buildCard(d, "") }
+
+// buildCard builds a plain Adaptive Card 1.4: a kind-aware, coloured title,
+// the times (in the reader's own time zone), the facts the delivery
+// carries (any empty one left out), the rendered message and, when
+// publicURL is set, a link to the relevant Atlas page.
 //
 // Delivery carries no separate "value" or "since" field — those live on
 // the evaluator's [State], which a [Sender] never sees — so they reach the
-// card only as far as the evaluator wrote them into the message.
-func adaptiveCard(d Delivery) map[string]any {
+// card only as far as the evaluator wrote them into the message or
+// [Delivery.Details].
+func buildCard(d Delivery, publicURL string) map[string]any {
 	var facts []map[string]any
 	addFact := func(title, value string) {
 		if value != "" {
 			facts = append(facts, map[string]any{"title": title, "value": value})
 		}
 	}
-	addFact("Severity", string(d.Severity))
-	addFact("Trigger", string(d.Trigger))
+	switch d.Kind {
+	case KindTest:
+	case KindRecovered:
+		addFact("Status", "Resolved")
+		if d.Details.OutageSeconds != nil {
+			addFact(recoveredDurationLabel(d.Trigger), durationText(*d.Details.OutageSeconds))
+		}
+	default:
+		addFact("Severity", string(d.Severity))
+	}
 	if d.MonitorID != "" {
 		for _, f := range monitorFacts(d) {
 			addFact(f[0], f[1])
@@ -73,9 +99,9 @@ func adaptiveCard(d Delivery) map[string]any {
 		addFact("Node", nodeLabel(d.NodeID, d.NodeName))
 		addFact("Address", d.NodeAddress)
 		addFact("Subject", d.Subject)
-	}
-	if !d.CreatedAt.IsZero() {
-		addFact("Time", d.CreatedAt.UTC().Format(cardTimeFormat))
+		if d.Details.ExitCode != nil {
+			addFact("Exit code", exitCodeText(*d.Details.ExitCode))
+		}
 	}
 
 	title := map[string]any{"type": "TextBlock", "text": cardTitle(d), "weight": "Bolder", "size": "Medium", "wrap": true}
@@ -83,30 +109,71 @@ func adaptiveCard(d Delivery) map[string]any {
 		title["color"] = c
 	}
 	body := []map[string]any{title}
+	for _, line := range cardTimeLines(d) {
+		body = append(body, map[string]any{"type": "TextBlock", "text": line, "isSubtle": true, "spacing": "None", "wrap": true})
+	}
 	if len(facts) > 0 {
 		body = append(body, map[string]any{"type": "FactSet", "facts": facts})
 	}
 	body = append(body, map[string]any{"type": "TextBlock", "text": d.Message, "wrap": true})
-	return map[string]any{
-		"$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
-		"type":    "AdaptiveCard",
-		"version": "1.4",
-		"body":    body,
+	card := map[string]any{
+		"$schema":      "http://adaptivecards.io/schemas/adaptive-card.json",
+		"type":         "AdaptiveCard",
+		"version":      "1.4",
+		"body":         body,
+		"fallbackText": cardFallbackText(d),
 	}
+	if link := atlasLink(publicURL, d); link != "" {
+		card["actions"] = []map[string]any{{"type": "Action.OpenUrl", "title": "Open in Atlas", "url": link}}
+	}
+	return card
+}
+
+// cardTimeLines are the card's times, each shown in the reader's own time
+// zone.
+func cardTimeLines(d Delivery) []string {
+	var lines []string
+	if !d.CreatedAt.IsZero() {
+		verb := "Fired"
+		switch d.Kind {
+		case KindRecovered:
+			verb = "Recovered"
+		case KindTest:
+			verb = "Sent"
+		}
+		lines = append(lines, verb+" "+cardLocalTime(d.CreatedAt))
+	}
+	x := d.Details
+	if x.DownSince != nil && d.Kind != KindRecovered {
+		lines = append(lines, "Down since "+cardLocalTime(*x.DownSince))
+	}
+	if x.CertExpiresAt != nil {
+		lines = append(lines, "Certificate expires "+cardLocalTime(*x.CertExpiresAt))
+	}
+	return lines
+}
+
+// cardFallbackText is the card's plain-text summary, for clients that
+// cannot render the card; its time is UTC.
+func cardFallbackText(d Delivery) string {
+	lines := []string{cardTitle(d)}
+	if d.Message != "" {
+		lines = append(lines, d.Message)
+	}
+	if !d.CreatedAt.IsZero() {
+		lines = append(lines, d.CreatedAt.UTC().Format(cardTimeFormat))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // monitorFacts are a monitor delivery's card facts, in order, as (title,
 // value) pairs; an empty value is left out by the caller. Only the URL's
-// host is ever shown.
+// host is ever shown. Times are not facts: see [cardTimeLines].
 func monitorFacts(d Delivery) [][2]string {
-	name := d.MonitorName
-	if name == "" {
-		name = d.MonitorID
-	}
 	x := d.Details
-	facts := [][2]string{{"Website", name}, {"Host", d.MonitorHost}}
+	facts := [][2]string{{"Website", monitorLabel(d)}, {"Host", d.MonitorHost}}
 	if d.Trigger.SubjectKind() == SubjectDatabase {
-		facts = [][2]string{{"Database", name}, {"Address", d.MonitorHost}}
+		facts = [][2]string{{"Database", monitorLabel(d)}, {"Address", d.MonitorHost}}
 	}
 	if x.Failure != "" {
 		facts = append(facts, [2]string{"Failure", x.Failure})
@@ -117,45 +184,156 @@ func monitorFacts(d Delivery) [][2]string {
 	if x.ResponseMS != nil {
 		facts = append(facts, [2]string{"Response time", fmt.Sprintf("%d ms", *x.ResponseMS)})
 	}
-	if x.DownSince != nil {
-		facts = append(facts, [2]string{"Down since", x.DownSince.UTC().Format(cardTimeFormat)})
-	}
-	if x.OutageSeconds != nil {
-		facts = append(facts, [2]string{"Outage", cooldownText(*x.OutageSeconds)})
-	}
 	if x.CertDaysLeft != nil {
 		facts = append(facts, [2]string{"Days remaining", fmt.Sprint(*x.CertDaysLeft)})
-	}
-	if x.CertExpiresAt != nil {
-		facts = append(facts, [2]string{"Expires", x.CertExpiresAt.UTC().Format(cardTimeFormat)})
 	}
 	return facts
 }
 
-// nodeLabel names a node for a reader: its hostname with a short id, or
-// the full id when no name is known.
-func nodeLabel(nodeID, name string) string {
-	if name == "" || nodeID == "" {
-		return nodeID
+func monitorLabel(d Delivery) string {
+	if d.MonitorName != "" {
+		return d.MonitorName
 	}
-	const short = 8
-	if len(nodeID) <= short {
-		return fmt.Sprintf("%s (%s)", name, nodeID)
-	}
-	return fmt.Sprintf("%s (%s…)", name, nodeID[:short])
+	return d.MonitorID
 }
 
+// nodeLabel names a node for a reader: its hostname, or the full id when
+// no name is known.
+func nodeLabel(nodeID, name string) string {
+	if name != "" {
+		return name
+	}
+	return nodeID
+}
+
+// cardTitle is a plain-language title, subject first: "Container stopped:
+// web" when firing, "Recovered: web is running again" on recovery. A
+// trigger with no wording here, or a delivery with no subject name, falls
+// back to the delivery's own title.
 func cardTitle(d Delivery) string {
-	switch d.Kind {
-	case KindEscalated:
-		return "Escalated: " + d.Title
-	case KindRecovered:
-		return "Recovered: " + d.Title
-	case KindFlapping:
-		return "Flapping: " + d.Title
-	default:
+	if d.Kind == KindTest {
 		return d.Title
 	}
+	firing, recovered := triggerTitles(d)
+	if firing == "" {
+		firing = d.Title
+	}
+	switch d.Kind {
+	case KindEscalated:
+		return "Escalated: " + firing
+	case KindRecovered:
+		if recovered == "" {
+			return "Recovered: " + d.Title
+		}
+		return "Recovered: " + recovered
+	case KindFlapping:
+		return "Flapping: " + firing
+	default:
+		return firing
+	}
+}
+
+// triggerTitles are d's firing and recovered titles; both "" when the
+// subject has no name to put in them.
+func triggerTitles(d Delivery) (firing, recovered string) {
+	node := nodeLabel(d.NodeID, d.NodeName)
+	subject, monitor := d.Subject, monitorLabel(d)
+	named := func(prefix, name, back string) (string, string) {
+		if name == "" {
+			return "", ""
+		}
+		return prefix + ": " + name, name + " " + back
+	}
+	switch d.Trigger {
+	case TriggerNodeDown:
+		return named("Node unreachable", node, "is reporting again")
+	case TriggerDiskPct:
+		if subject != "" && node != "" {
+			subject += " on " + node
+		}
+		return named("Disk usage high", subject, "is back below the threshold")
+	case TriggerRAMPct:
+		if node == "" {
+			return "", ""
+		}
+		return "Memory usage high: " + node, node + " memory is back below the threshold"
+	case TriggerContainerExit:
+		return named("Container stopped", subject, "is running again")
+	case TriggerContainerRestart:
+		return named("Container restarting", subject, "has stopped restarting")
+	case TriggerServiceFailed:
+		return named("Service down", subject, "is running again")
+	case TriggerWebsiteDown:
+		return named("Website down", monitor, "is up again")
+	case TriggerWebsiteCertExpiry:
+		return named("Certificate expiring", monitor, "has a renewed certificate")
+	case TriggerDatabaseDown:
+		return named("Database down", monitor, "is reachable again")
+	}
+	return "", ""
+}
+
+// recoveredDurationLabel names how long a recovered condition lasted.
+func recoveredDurationLabel(t Trigger) string {
+	switch t {
+	case TriggerNodeDown, TriggerContainerExit, TriggerServiceFailed, TriggerWebsiteDown, TriggerDatabaseDown:
+		return "Down for"
+	}
+	return "Lasted"
+}
+
+// durationText is a duration for a reader, to its two largest units:
+// "2d 3h", "5h 29m", "12m", "40s".
+func durationText(seconds int) string {
+	if seconds < 0 {
+		seconds = 0
+	}
+	d, h, m, s := seconds/86400, seconds%86400/3600, seconds%3600/60, seconds%60
+	pair := func(a int, au string, b int, bu string) string {
+		if b == 0 {
+			return fmt.Sprintf("%d%s", a, au)
+		}
+		return fmt.Sprintf("%d%s %d%s", a, au, b, bu)
+	}
+	switch {
+	case d > 0:
+		return pair(d, "d", h, "h")
+	case h > 0:
+		return pair(h, "h", m, "m")
+	case m > 0:
+		return fmt.Sprintf("%dm", m)
+	}
+	return fmt.Sprintf("%ds", s)
+}
+
+// atlasLink is the Atlas page for d under publicURL; "" when publicURL is
+// not set.
+func atlasLink(publicURL string, d Delivery) string {
+	if publicURL == "" {
+		return ""
+	}
+	path := "/"
+	switch d.Trigger {
+	case TriggerNodeDown, TriggerRAMPct:
+		path = "/nodes"
+	case TriggerDiskPct:
+		path = "/disks"
+	case TriggerContainerExit, TriggerContainerRestart:
+		path = "/containers"
+	case TriggerServiceFailed:
+		path = "/services"
+	case TriggerWebsiteDown, TriggerWebsiteCertExpiry:
+		path = "/websites"
+		if d.MonitorID != "" {
+			path += "?monitor=" + url.QueryEscape(d.MonitorID)
+		}
+	case TriggerDatabaseDown:
+		path = "/databases"
+	}
+	if d.Kind == KindTest {
+		path = "/notifications"
+	}
+	return strings.TrimRight(publicURL, "/") + path
 }
 
 // cardTitleColor is the title's Adaptive Card colour; "" keeps the default.
@@ -190,13 +368,21 @@ type teamsAttachment struct {
 
 // TeamsSender delivers a notification as a Teams Workflows Adaptive Card.
 type TeamsSender struct {
-	client *http.Client
+	client    *http.Client
+	publicURL string
 }
 
 // NewTeamsSender builds a TeamsSender with the SSRF-guarded client every
 // HTTP-based sender uses.
 func NewTeamsSender() *TeamsSender {
 	return &TeamsSender{client: newGuardedClient(DefaultSendTimeout)}
+}
+
+// WithPublicURL sets the https base URL Atlas is served on, which cards
+// link to with an "Open in Atlas" action; "" leaves the action out.
+func (s *TeamsSender) WithPublicURL(publicURL string) *TeamsSender {
+	s.publicURL = publicURL
+	return s
 }
 
 // Send implements [Sender]. secret is this call's one use of the
@@ -217,7 +403,7 @@ func (s *TeamsSender) Send(ctx context.Context, channel Channel, secret string, 
 		Attachments: []teamsAttachment{{
 			ContentType: "application/vnd.microsoft.card.adaptive",
 			ContentURL:  nil,
-			Content:     adaptiveCard(d),
+			Content:     buildCard(d, s.publicURL),
 		}},
 	})
 	if err != nil {

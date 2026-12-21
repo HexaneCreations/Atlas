@@ -374,6 +374,9 @@ type MonitorDetails struct {
 	OutageSeconds *int       `json:"outage_seconds,omitempty"`
 	CertExpiresAt *time.Time `json:"cert_expires_at,omitempty"`
 	CertDaysLeft  *int       `json:"cert_days_left,omitempty"`
+	// ExitCode is a container_exit alert's exit code, never set for a
+	// monitor.
+	ExitCode *int `json:"exit_code,omitempty"`
 }
 
 // Delivery is one (event, channel) delivery record.
