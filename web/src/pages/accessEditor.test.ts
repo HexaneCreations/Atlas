@@ -135,7 +135,7 @@ describe("applyEdit", () => {
     const d = applyEdit(withBundle, toDraft(withBundle), { kind: "selectAll", row: "n1" });
     expect(d.pages.n1).toEqual(["processes", "services", "cron", "ports", "disks"]);
     const f = applyEdit(withBundle, d, { kind: "selectAll", row: FLEET });
-    expect(f.pages[FLEET]).toEqual(["overview", "nodes", "users", "processes", "services", "cron", "ports", "disks", "websites", "databases"]);
+    expect(f.pages[FLEET]).toEqual(["overview", "nodes", "users", "processes", "services", "cron", "ports", "disks", "websites", "databases", "secrets"]);
     expect(f.pages.n1).toBeUndefined();
   });
 });

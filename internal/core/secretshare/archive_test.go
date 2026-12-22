@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io/fs"
+	"os"
 	"strings"
 	"testing"
 
@@ -64,6 +65,37 @@ func TestCheckArchiveAcceptsAStoredFolder(t *testing.T) {
 	}
 	if info.Files != 3 || info.ContentBytes != int64(len("API_TOKEN=fake-value\n")+len("a: 1\n")) || info.RiskyType {
 		t.Errorf("info = %+v", info)
+	}
+}
+
+// The fixtures are real output of the Secrets page's zip builder (fflate,
+// web/src/pages/secrets/zipStore.ts), written by zipStore.test.ts. They
+// prove the browser's zips pass the checker unchanged.
+func TestCheckArchiveAcceptsFflateOutput(t *testing.T) {
+	t.Parallel()
+	cases := map[string]secretshare.ArchiveInfo{
+		"fflate_folder.bin": {Files: 9, ContentBytes: 140, RiskyType: true},
+		"fflate_single.bin": {Files: 1, ContentBytes: 17},
+	}
+	for name, want := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			data, err := os.ReadFile("testdata/" + name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := secretshare.CheckArchive(data, limit)
+			if err != nil {
+				t.Fatalf("CheckArchive refused fflate output: %v", err)
+			}
+			if got != want {
+				t.Fatalf("CheckArchive = %+v, want %+v", got, want)
+			}
+			// One byte under the content total is over the limit.
+			if _, err := secretshare.CheckArchive(data, want.ContentBytes-1); !errs.HasCode(err, errs.CodePayloadTooLarge) {
+				t.Fatalf("CheckArchive under the limit = %v, want payload_too_large", err)
+			}
+		})
 	}
 }
 

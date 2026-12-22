@@ -71,6 +71,15 @@ import {
   fetchGlobalAlertRules,
   setGlobalAlertRule,
   updateNotificationChannel,
+  fetchSecretConfig,
+  fetchSecretHistory,
+  fetchSecretInbox,
+  fetchSecretRecipients,
+  fetchSecretsSent,
+  revealSecret,
+  revokeSecret,
+  uploadSecret,
+  type SecretUpload,
 } from "./client";
 import { emptyArray } from "./empty";
 import { useSelectedNodeID } from "../lib/selectedNode";
@@ -1266,4 +1275,88 @@ export function useDeleteDatabase() {
 
 export function useTestDatabase() {
   return useMutation({ mutationFn: (databaseID: string) => testDatabase(databaseID) });
+}
+
+// ---------------------------------------------------------- Secret share ----
+
+export const secretKeys = {
+  all: ["secrets"] as const,
+  config: ["secrets", "config"] as const,
+  recipients: ["secrets", "recipients"] as const,
+  inbox: ["secrets", "inbox"] as const,
+  sent: ["secrets", "sent"] as const,
+  history: ["secrets", "history"] as const,
+};
+
+/** How often the secret lists refresh: a new secret should show up without
+ *  a reload, and an opened one should leave the sender's list. */
+export const SECRET_REFRESH_MS = 30_000;
+
+export function useSecretConfig() {
+  return useQuery({ queryKey: secretKeys.config, queryFn: ({ signal }) => fetchSecretConfig(signal) });
+}
+
+/** The other lists 503 while sharing is not set up; `enabled` skips them. */
+export function useSecretRecipients(enabled: boolean) {
+  return useQuery({
+    queryKey: secretKeys.recipients,
+    queryFn: ({ signal }) => fetchSecretRecipients(signal),
+    enabled,
+  });
+}
+
+export function useSecretInbox(enabled: boolean) {
+  return useQuery({
+    queryKey: secretKeys.inbox,
+    queryFn: ({ signal }) => fetchSecretInbox(signal),
+    refetchInterval: SECRET_REFRESH_MS,
+    enabled,
+  });
+}
+
+export function useSecretsSent(enabled: boolean) {
+  return useQuery({
+    queryKey: secretKeys.sent,
+    queryFn: ({ signal }) => fetchSecretsSent(signal),
+    refetchInterval: SECRET_REFRESH_MS,
+    enabled,
+  });
+}
+
+export function useSecretHistory(enabled: boolean) {
+  return useQuery({
+    queryKey: secretKeys.history,
+    queryFn: ({ signal }) => fetchSecretHistory(signal),
+    refetchInterval: SECRET_REFRESH_MS,
+    enabled,
+  });
+}
+
+export function useSendSecret() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (upload: SecretUpload) => uploadSecret(upload),
+    // The variables hold the secret's bytes.
+    gcTime: 0,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: secretKeys.all }),
+  });
+}
+
+/** Downloads a secret once. The lists refresh whatever happens: a failed
+ *  reveal may still have deleted it. */
+export function useRevealSecret() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => revealSecret(id),
+    gcTime: 0,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: secretKeys.all }),
+  });
+}
+
+export function useRevokeSecret() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => revokeSecret(id),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: secretKeys.all }),
+  });
 }

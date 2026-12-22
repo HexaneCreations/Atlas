@@ -38,6 +38,9 @@ import type {
   ListUserAuditResponse,
   ListUserPageAccessResponse,
   ListUsersResponse,
+  ListSecretHistoryResponse,
+  ListSecretRecipientsResponse,
+  ListSecretsResponse,
   MuteNodeRequest,
   NodeAlertRule,
   NodeAlertsResponse,
@@ -50,6 +53,9 @@ import type {
   PutUserAccessRequest,
   PutUserAccessResponse,
   ResetPasswordResponse,
+  SecretConfig,
+  SecretKind,
+  SecretShare,
   TestNotificationDraftRequest,
   TestMonitorRequest,
   TestMonitorResponse,
@@ -733,4 +739,107 @@ export async function fetchDatabaseEvents(id: string, signal?: AbortSignal): Pro
 /** Validates, tests or saves lines of "name,type,connection string". */
 export async function importDatabases(body: DatabaseImportRequest): Promise<DatabaseImportResponse> {
   return sendJSON<DatabaseImportResponse>("/databases/import", "POST", body);
+}
+
+// ---------------------------------------------------------- Secret share ----
+
+const secretPath = (id: string) => `/secrets/${encodeURIComponent(id)}`;
+
+/** Replaces lone surrogates, which encodeURIComponent cannot encode. */
+function wellFormed(s: string): string {
+  return s.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "\uFFFD");
+}
+
+/** Sent on every secret write; the server refuses one without it. */
+const SECRET_WRITE_HEADERS = { "X-Atlas-Request": "1" };
+
+export async function fetchSecretConfig(signal?: AbortSignal): Promise<SecretConfig> {
+  return apiGet<SecretConfig>("/secrets/config", signal ? { signal } : {});
+}
+
+export async function fetchSecretRecipients(signal?: AbortSignal): Promise<ListSecretRecipientsResponse> {
+  return apiGet<ListSecretRecipientsResponse>("/secrets/recipients", signal ? { signal } : {});
+}
+
+export async function fetchSecretInbox(signal?: AbortSignal): Promise<ListSecretsResponse> {
+  return apiGet<ListSecretsResponse>("/secrets/inbox", signal ? { signal } : {});
+}
+
+export async function fetchSecretsSent(signal?: AbortSignal): Promise<ListSecretsResponse> {
+  return apiGet<ListSecretsResponse>("/secrets/sent", signal ? { signal } : {});
+}
+
+export async function fetchSecretHistory(signal?: AbortSignal): Promise<ListSecretHistoryResponse> {
+  return apiGet<ListSecretHistoryResponse>("/secrets/history?limit=200", signal ? { signal } : {});
+}
+
+export interface SecretUpload {
+  recipientID: string;
+  kind: SecretKind;
+  ttlHours: number;
+  /** The file or folder name the recipient will see. */
+  name: string;
+  /** The raw file, or a stored zip of several files. */
+  body: Uint8Array;
+}
+
+/**
+ * Sends a secret. The body is the raw bytes; everything else travels in
+ * headers, so none of it reaches a URL or an access log.
+ */
+export async function uploadSecret(upload: SecretUpload): Promise<SecretShare> {
+  const response = await request("/secrets", {
+    method: "POST",
+    headers: {
+      ...SECRET_WRITE_HEADERS,
+      Accept: "application/json",
+      "Content-Type": "application/octet-stream",
+      "X-Atlas-Secret-Recipient": upload.recipientID,
+      "X-Atlas-Secret-Kind": upload.kind,
+      "X-Atlas-Secret-TTL-Hours": String(upload.ttlHours),
+      "X-Atlas-Secret-Name": encodeURIComponent(wellFormed(upload.name)),
+    },
+    body: upload.body,
+  });
+  return (await response.json()) as SecretShare;
+}
+
+/** Thrown when a reveal failed after the server may already have deleted
+ *  the secret: the connection broke before every byte arrived. */
+export class RevealInterruptedError extends Error {
+  constructor(cause: unknown) {
+    super("The download did not finish.");
+    this.name = "RevealInterruptedError";
+    this.cause = cause;
+  }
+}
+
+/**
+ * Downloads a secret's bytes. The server deletes the secret as it answers,
+ * so this succeeds at most once. A failure after the server answered is a
+ * [RevealInterruptedError]; so is a lost connection, since the server may
+ * have answered.
+ */
+export async function revealSecret(id: string): Promise<Blob> {
+  let response: Response;
+  try {
+    response = await request(`${secretPath(id)}/reveal`, {
+      method: "POST",
+      headers: { ...SECRET_WRITE_HEADERS, Accept: "application/octet-stream" },
+    });
+  } catch (err) {
+    if (err instanceof NetworkError) throw new RevealInterruptedError(err);
+    throw err;
+  }
+  try {
+    const bytes = await response.blob();
+    return new Blob([bytes], { type: "application/octet-stream" });
+  } catch (err) {
+    throw new RevealInterruptedError(err);
+  }
+}
+
+/** Deletes a secret the caller sent, before it is opened. */
+export async function revokeSecret(id: string): Promise<void> {
+  await request(secretPath(id), { method: "DELETE", headers: SECRET_WRITE_HEADERS });
 }

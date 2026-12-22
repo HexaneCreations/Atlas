@@ -43,6 +43,7 @@ const PAGE_LABEL: Record<Page, string> = {
   disks: "Disks",
   websites: "Websites",
   databases: "Databases",
+  secrets: "Secrets",
 };
 
 export interface NodeInfo {

@@ -38,10 +38,11 @@ export const ALL_PAGES: readonly Page[] = [
   "disks",
   "websites",
   "databases",
+  "secrets",
 ];
 
 /** Pages with no per-node concept — mirrors pageauthz.FleetOnlyPages. */
-export const FLEET_ONLY_PAGES: ReadonlySet<Page> = new Set<Page>(["overview", "nodes", "users", "websites", "databases"]);
+export const FLEET_ONLY_PAGES: ReadonlySet<Page> = new Set<Page>(["overview", "nodes", "users", "websites", "databases", "secrets"]);
 
 export const NODE_PAGES: readonly Page[] = ALL_PAGES.filter((p) => !FLEET_ONLY_PAGES.has(p));
 

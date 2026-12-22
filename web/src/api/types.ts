@@ -21,6 +21,7 @@ export type ErrorCode =
   | "deadline_exceeded"
   | "unavailable"
   | "not_implemented"
+  | "payload_too_large"
   | "internal";
 
 /** The body every failed Atlas request returns. */
@@ -297,7 +298,8 @@ export type Page =
   | "disks"
   | "users"
   | "websites"
-  | "databases";
+  | "databases"
+  | "secrets";
 
 /**
  * One page-access grant: a direct page grant (`page` set) or a RoleAccess
@@ -1531,4 +1533,71 @@ export interface DatabaseImportResponse {
   lines: DatabaseImportLine[];
   saved: boolean;
   not_saved_reason?: string;
+}
+
+// ---------------------------------------------------------- Secret share ----
+//
+// Mirrors internal/api/v1/secrets.go. Lists carry metadata only; content is
+// fetched once, by revealing it.
+
+/** GET /secrets/config: whether sharing is set up, and its limits. */
+export interface SecretConfig {
+  enabled: boolean;
+  max_bytes: number;
+  max_entries: number;
+  max_depth: number;
+  max_path_bytes: number;
+  ttl_hours: number[];
+  default_ttl_hours: number;
+}
+
+export interface SecretRecipient {
+  user_id: string;
+  username: string;
+}
+
+export interface ListSecretRecipientsResponse {
+  recipients: SecretRecipient[];
+}
+
+export type SecretKind = "file" | "archive";
+
+/** A secret waiting to be opened. */
+export interface SecretShare {
+  id: string;
+  sender_user_id: string;
+  sender_username: string;
+  recipient_user_id: string;
+  recipient_username: string;
+  kind: SecretKind;
+  name: string;
+  entry_count: number;
+  content_bytes: number;
+  risky_type: boolean;
+  created_at: string;
+  expires_at: string;
+}
+
+export interface ListSecretsResponse {
+  secrets: SecretShare[];
+}
+
+export type SecretAction = "created" | "revealed" | "revoked" | "expired";
+
+/** One audit row. It never carries a name. */
+export interface SecretHistoryEntry {
+  share_id: string;
+  action: SecretAction;
+  actor_user_id: string;
+  sender_user_id: string;
+  recipient_user_id: string;
+  kind: SecretKind;
+  entry_count: number;
+  content_bytes: number;
+  expires_at: string;
+  at: string;
+}
+
+export interface ListSecretHistoryResponse {
+  history: SecretHistoryEntry[];
 }

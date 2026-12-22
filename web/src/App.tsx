@@ -40,6 +40,9 @@ const WebsitesPage = lazy(() =>
 const DatabasesPage = lazy(() =>
   import("./pages/DatabasesPage").then((m) => ({ default: m.DatabasesPage })),
 );
+const SecretsPage = lazy(() =>
+  import("./pages/SecretsPage").then((m) => ({ default: m.SecretsPage })),
+);
 const UsersPage = lazy(() =>
   import("./pages/UsersPage").then((m) => ({ default: m.UsersPage })),
 );
@@ -146,6 +149,7 @@ function AuthenticatedApp({ pathname }: { pathname: string }) {
                     <Route path="/cron" element={<RequirePage page="cron"><CronPage /></RequirePage>} />
                     <Route path="/ports" element={<RequirePage page="ports"><PortsPage /></RequirePage>} />
                     <Route path="/disks" element={<RequirePage page="disks"><DisksPage /></RequirePage>} />
+                    <Route path="/secrets" element={<RequirePage page="secrets"><SecretsPage /></RequirePage>} />
                     {/* Users stays gated on can_manage_users, not page_access —
                         a freshly created admin holds user.manage before any
                         page grant (see shell/Sidebar). */}

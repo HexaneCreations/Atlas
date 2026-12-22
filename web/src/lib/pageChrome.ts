@@ -117,6 +117,13 @@ export const PAGE_CHROME: Record<string, PageChrome> = {
     pattern: patterns.circuit,
     accent: gradients.meshCyan,
   },
+  "/secrets": {
+    identity: "Secrets",
+    premise: "Send a file to one person. It can be opened once, then it is gone.",
+    hero: heroes.glass,
+    pattern: patterns.blueprint,
+    accent: gradients.meshViolet,
+  },
   "/notifications": {
     identity: "Notifications",
     premise: "Where alerts are sent, and whether they arrived.",

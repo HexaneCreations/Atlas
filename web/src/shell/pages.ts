@@ -10,6 +10,7 @@ import {
   Clock,
   Network,
   HardDrive,
+  KeyRound,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -48,5 +49,6 @@ export const NAV_PAGES: NavPage[] = [
   { to: "/ports", label: "Ports", icon: Network, section: "Infrastructure", page: "ports" },
   { to: "/disks", label: "Disks", icon: HardDrive, section: "Infrastructure", page: "disks" },
   { to: "/users", label: "Users", icon: Users, section: "Admin", page: "users", flag: "can_manage_users" },
+  { to: "/secrets", label: "Secrets", icon: KeyRound, section: "Admin", page: "secrets" },
   { to: "/notifications", label: "Notifications", icon: Bell, section: "Admin", flag: "can_manage_notifications" },
 ];
