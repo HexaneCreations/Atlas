@@ -183,6 +183,7 @@ jobs:
     outputs:
       version: ${{ steps.build_meta.outputs.version }}
       buildtime: ${{ steps.build_meta.outputs.buildtime }}
+      cache_scope_suffix: ${{ steps.build_meta.outputs.cache_scope_suffix }}
     steps:
       - uses: actions/checkout@v4
 
@@ -193,6 +194,15 @@ jobs:
         run: |
           echo "version=$(git describe --tags --always --dirty)" >> "$GITHUB_OUTPUT"
           echo "buildtime=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          # A release (tag) build never reads the shared cache that main and
+          # pull request runs write, so nothing they cached can reach a
+          # production image: it builds cold, alongside the tests, into a
+          # scope only this run can have written.
+          if [[ "${GITHUB_REF_TYPE}" == tag ]]; then
+            echo "cache_scope_suffix=-release-${GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"
+          else
+            echo "cache_scope_suffix=" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: docker/setup-buildx-action@v3
 
@@ -210,8 +220,8 @@ jobs:
             VERSION=${{ steps.build_meta.outputs.version }}
             COMMIT=${{ github.sha }}
             BUILDTIME=${{ steps.build_meta.outputs.buildtime }}
-          cache-from: type=gha,scope=server
-          cache-to: type=gha,mode=max,scope=server,ignore-error=true
+          cache-from: ${{ github.ref_type != 'tag' && 'type=gha,scope=server' || '' }}
+          cache-to: type=gha,mode=max,scope=server${{ steps.build_meta.outputs.cache_scope_suffix }},ignore-error=true
 
       - name: Verify the binary runs and reports its identity
         run: docker run --rm atlas:ci version
@@ -222,8 +232,8 @@ jobs:
           context: web
           file: ./web/Dockerfile
           push: false
-          cache-from: type=gha,scope=ui
-          cache-to: type=gha,mode=max,scope=ui,ignore-error=true
+          cache-from: ${{ github.ref_type != 'tag' && 'type=gha,scope=ui' || '' }}
+          cache-to: type=gha,mode=max,scope=ui${{ steps.build_meta.outputs.cache_scope_suffix }},ignore-error=true
 
   image:
     name: Container image
@@ -295,8 +305,11 @@ jobs:
             VERSION=${{ needs.build.outputs.version }}
             COMMIT=${{ github.sha }}
             BUILDTIME=${{ needs.build.outputs.buildtime }}
-          cache-from: type=gha,scope=server
-          cache-to: type=gha,mode=max,scope=server,ignore-error=true
+          cache-from: type=gha,scope=server${{ needs.build.outputs.cache_scope_suffix }}
+          cache-to: type=gha,mode=max,scope=server${{ needs.build.outputs.cache_scope_suffix }},ignore-error=true
+          # The certs stage installs CA certificates and tzdata unpinned, so a
+          # published image always fetches them fresh rather than from cache.
+          no-cache-filters: certs
 
       - name: Build and push atlas-ui
         uses: docker/build-push-action@v6
@@ -305,8 +318,8 @@ jobs:
           file: ./web/Dockerfile
           push: ${{ steps.tags.outputs.push == 'true' }}
           tags: ${{ steps.tags.outputs.ui_tags }}
-          cache-from: type=gha,scope=ui
-          cache-to: type=gha,mode=max,scope=ui,ignore-error=true
+          cache-from: type=gha,scope=ui${{ needs.build.outputs.cache_scope_suffix }}
+          cache-to: type=gha,mode=max,scope=ui${{ needs.build.outputs.cache_scope_suffix }},ignore-error=true
 
   # ---------------------------------------------------------------- agent ----
   #
