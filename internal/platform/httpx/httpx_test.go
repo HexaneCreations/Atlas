@@ -41,6 +41,7 @@ func TestStatusForEveryCode(t *testing.T) {
 		errs.CodeAlreadyExists:      http.StatusConflict,
 		errs.CodeFailedPrecondition: http.StatusPreconditionFailed,
 		errs.CodeRateLimited:        http.StatusTooManyRequests,
+		errs.CodePayloadTooLarge:    http.StatusRequestEntityTooLarge,
 		errs.CodeDeadlineExceeded:   http.StatusGatewayTimeout,
 		errs.CodeUnavailable:        http.StatusServiceUnavailable,
 		errs.CodeNotImplemented:     http.StatusNotImplemented,

@@ -90,6 +90,33 @@ type Config struct {
 	Notifications Notifications        `yaml:"notifications" json:"notifications" env:"NOTIFICATIONS"`
 	Monitoring    Monitoring           `yaml:"monitoring" json:"monitoring" env:"MONITORING"`
 	ContainerLogs ContainerLogs        `yaml:"container_logs" json:"container_logs" env:"CONTAINER_LOGS"`
+	SecretShare   SecretShare          `yaml:"secretshare" json:"secretshare" env:"SECRETSHARE"`
+}
+
+// Bounds on SecretShare.MaxBytes. The upper bound is the hard ceiling in
+// migrations/0029_secret_shares.sql.
+const (
+	MinSecretShareBytes int64 = 1 << 10
+	MaxSecretShareBytes int64 = 50 << 20
+)
+
+// SecretShare configures the Secrets page: files one Atlas user hands to one
+// other Atlas user, who can open them once.
+type SecretShare struct {
+	// EncryptionKey encrypts every shared secret at rest: 32 bytes,
+	// base64-encoded, supplied as ATLAS_SECRETSHARE_ENCRYPTION_KEY_FILE
+	// pointing at a mounted secret. It must be a key of its own, not the
+	// notifications key. Excluded from YAML. Empty disables secret sharing:
+	// the endpoints answer 503 and nothing is stored — there is never a
+	// plaintext fallback.
+	//
+	// The encryption is server-side: whoever holds both the database and
+	// this key can read a secret that has not been revealed yet.
+	EncryptionKey Secret `yaml:"-" json:"-" env:"ENCRYPTION_KEY" redacted:"encryption_key"`
+	// MaxBytes caps the total size of one secret: the sum of its files.
+	// Raising it above about 5.5 MiB also requires raising the fixed
+	// client_max_body_size on the upload location in web/nginx.conf.
+	MaxBytes int64 `yaml:"max_bytes" json:"max_bytes" env:"MAX_BYTES"`
 }
 
 // ContainerLogs bounds reading a container's logs for a time range.
@@ -413,6 +440,7 @@ func Default() Config {
 			MaxRange: 24 * time.Hour, ScanMaxLines: 200_000, ScanMaxBytes: 50 << 20, ScanTimeout: 60 * time.Second,
 			MaxScansPerNode: 2, MaxScansPerUser: 2,
 		},
+		SecretShare: SecretShare{MaxBytes: 5 << 20}, // 5 MiB
 	}
 }
 

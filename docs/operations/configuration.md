@@ -134,6 +134,21 @@ Phase 1.
 | `timeout` | `ATLAS_COLLECTION_TIMEOUT` | `10s` | Bounds one run. Must not exceed `default_interval`, or runs would overlap indefinitely. |
 | `max_concurrent` | `ATLAS_COLLECTION_MAX_CONCURRENT` | `8` | Caps simultaneous collectors, bounding Atlas's own footprint on a loaded host. |
 
+### `secretshare`
+
+The Secrets page: one user sends files or a folder to another user, who can
+open it once. Disabled until a key is set.
+
+| Key | Environment variable | Default | Notes |
+| --- | --- | --- | --- |
+| *(not in YAML)* | `ATLAS_SECRETSHARE_ENCRYPTION_KEY` / `..._ENCRYPTION_KEY_FILE` | *(empty)* | 32 random bytes, standard base64 (`openssl rand -base64 32`). Must differ from the notifications key. Empty disables secret sharing: the endpoints answer `503` and nothing is stored. |
+| `max_bytes` | `ATLAS_SECRETSHARE_MAX_BYTES` | `5242880` | 5 MiB: the total size of one secret, all files together. 1 KiB to 50 MiB. Raising it above about 5.5 MiB also requires raising the fixed `client_max_body_size` on the upload location in `web/nginx.conf`. |
+
+**The encryption is server-side.** Secrets are encrypted at rest with this
+key, but an Atlas administrator with access to the database and the key could
+read secrets that have not been revealed yet. A secret is deleted when it is
+revealed, revoked or expires.
+
 ## Production validation
 
 Setting `environment: production` enables rules that a deployment checklist

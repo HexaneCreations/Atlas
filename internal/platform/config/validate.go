@@ -66,6 +66,7 @@ func (c *Config) Validate() error {
 	c.Notifications.validate(v)
 	c.Monitoring.validate(v)
 	c.ContainerLogs.validate(v)
+	c.SecretShare.validate(v, c.Notifications)
 
 	if err := c.Logging.Validate(); err != nil {
 		v.addf("logging", "%s", err)
@@ -82,6 +83,25 @@ func (n Notifications) validate(v *violations) {
 	}
 	if _, err := secretbox.ParseKey(n.EncryptionKey.Reveal()); err != nil {
 		v.addf("notifications.encryption_key", "%s (want %d random bytes, base64-encoded)", err, secretbox.KeySize)
+	}
+}
+
+// validate checks the size bound and the key's shape. A key shared with
+// notifications is refused: one leak must not open both stores.
+func (s SecretShare) validate(v *violations, n Notifications) {
+	if s.MaxBytes < MinSecretShareBytes || s.MaxBytes > MaxSecretShareBytes {
+		v.addf("secretshare.max_bytes", "must be between 1 KiB and 50 MiB, got %d", s.MaxBytes)
+	}
+	if s.EncryptionKey == "" {
+		return
+	}
+	key, err := secretbox.ParseKey(s.EncryptionKey.Reveal())
+	if err != nil {
+		v.addf("secretshare.encryption_key", "%s (want %d random bytes, base64-encoded)", err, secretbox.KeySize)
+		return
+	}
+	if other, err := secretbox.ParseKey(n.EncryptionKey.Reveal()); err == nil && other.ID() == key.ID() {
+		v.addf("secretshare.encryption_key", "must not be the same key as notifications.encryption_key")
 	}
 }
 

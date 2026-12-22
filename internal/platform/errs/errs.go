@@ -64,6 +64,9 @@ const (
 	CodeFailedPrecondition Code = "failed_precondition"
 	// CodeRateLimited means the caller exceeded a quota and should back off.
 	CodeRateLimited Code = "rate_limited"
+	// CodePayloadTooLarge means the request body, or what it carries, is
+	// larger than the server accepts. Sending less may succeed.
+	CodePayloadTooLarge Code = "payload_too_large"
 	// CodeDeadlineExceeded means the operation ran out of time.
 	CodeDeadlineExceeded Code = "deadline_exceeded"
 	// CodeUnavailable means a dependency is down or unreachable. Retrying
@@ -83,7 +86,7 @@ func (c Code) Valid() bool {
 	switch c {
 	case CodeInvalidArgument, CodeNotFound, CodeMethodNotAllowed, CodeAlreadyExists,
 		CodeUnauthenticated, CodePermissionDenied, CodeFailedPrecondition,
-		CodeRateLimited, CodeDeadlineExceeded, CodeUnavailable,
+		CodeRateLimited, CodePayloadTooLarge, CodeDeadlineExceeded, CodeUnavailable,
 		CodeNotImplemented, CodeInternal:
 		return true
 	}

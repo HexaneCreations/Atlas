@@ -75,6 +75,9 @@ const (
 	// passwords. Held by superadmin only (see
 	// migrations/0028_database_monitoring.sql), checked fleet-wide-only.
 	PermissionDatabasesManage Permission = "databases.manage"
+	// PermissionSecretsShare covers the Secrets page: sending a secret to
+	// another user and opening or revoking one's own. Every role holds it.
+	PermissionSecretsShare Permission = "secrets.share"
 )
 
 // FleetWide is the sentinel passed to [GrantSpec.NodeID] to mean "every
