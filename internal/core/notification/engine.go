@@ -277,7 +277,11 @@ func (e *Engine) Notify(ctx context.Context, n Notification) error {
 		// routing. Every other kind — including recovered, whose
 		// Severity is the severity of the alert it resolves — is filtered
 		// the same way: below the channel's min_severity, it is not sent.
-		if n.Kind != KindTest && severityRank(n.Severity) < severityRank(c.MinSeverity) {
+		// A new server joining is an announcement, not an alert: its
+		// warning severity only shapes the card, so it reaches every
+		// enabled channel too.
+		exempt := n.Kind == KindTest || n.Trigger == TriggerNodeEnrolled
+		if !exempt && severityRank(n.Severity) < severityRank(c.MinSeverity) {
 			continue
 		}
 		enabled = append(enabled, c)
