@@ -3,6 +3,7 @@ import type { NotificationChannel, NotificationChannelType } from "../../api/typ
 import { Badge } from "../../components/Badge";
 import { Button } from "../../components/Button";
 import { TABLE, TD, TD_MUTED, TH, THEAD_TR, TR } from "../../components/table";
+import { ChannelTestMenus } from "./ChannelTestMenus";
 import { TYPE_LABEL } from "./channelModel";
 
 const TYPE_ICON: Record<NotificationChannelType, LucideIcon> = { teams: MessageSquare, webhook: Webhook, email: Mail };
@@ -55,7 +56,10 @@ export function ChannelList({
                   </span>
                 </td>
                 <td className={`${TD} text-right`}>
-                  <Button size="sm" aria-label={`Edit ${c.name}`} onClick={() => { onEdit(c); }}>Edit</Button>
+                  <span className="inline-flex items-start justify-end gap-2">
+                    {c.type === "teams" ? <ChannelTestMenus channel={c} /> : null}
+                    <Button size="sm" aria-label={`Edit ${c.name}`} onClick={() => { onEdit(c); }}>Edit</Button>
+                  </span>
                 </td>
               </tr>
             );

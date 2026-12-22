@@ -22,6 +22,10 @@ const (
 	// long, continuously, for for_seconds more, before node_down fires.
 	NodeDownAfter = 120 * time.Second
 
+	// NodeEnrolledWindow is how long after a node's first report the
+	// evaluator still announces it as new.
+	NodeEnrolledWindow = 15 * time.Minute
+
 	// DiskCollectorInterval mirrors system.disk's own Descriptor.Interval
 	// (internal/plugin/system/collector_disk.go): a fixed 60s override, not
 	// the configurable collection default, because capacity moves slowly
@@ -58,8 +62,9 @@ const (
 // depending on [metric.Node] (a core package may not import a storage
 // one) or exposing them through the storage layer's public API types.
 type EvalNode struct {
-	NodeID     string
-	LastSeenAt time.Time
+	NodeID      string
+	LastSeenAt  time.Time
+	FirstSeenAt time.Time
 	// ArchivedAt and AlertsMutedUntil are nil in the common case — see
 	// [RuleStore] for why both fully exclude a node, independent of this
 	// evaluator's own notification_state.
@@ -211,6 +216,12 @@ type Evaluator struct {
 	monitorStates MonitorStateStore
 	probeOffline  func() bool
 
+	// enrolledSent holds the node_enrolled event ids already enqueued by
+	// this process; across restarts Enqueue's (event_id, channel_id)
+	// uniqueness dedupes instead.
+	enrolledMu   sync.Mutex
+	enrolledSent map[string]time.Time
+
 	mu     sync.Mutex
 	stopCh chan struct{}
 	wg     sync.WaitGroup
@@ -236,6 +247,7 @@ func NewEvaluator(opts EvaluatorOptions) *Evaluator {
 		localNodeID:       opts.LocalNodeID,
 		containerInterval: opts.ContainerCollectorInterval, serviceInterval: opts.ServiceCollectorInterval,
 		monitors: opts.Monitors, monitorStates: opts.MonitorStates, probeOffline: opts.ProbeOffline,
+		enrolledSent: map[string]time.Time{},
 	}
 }
 
@@ -370,6 +382,7 @@ func (e *Evaluator) evaluateNode(
 		}
 	}
 
+	e.announceEnrolled(ctx, n, now)
 	e.resetDisabledRules(ctx, rules, n.NodeID, active, now)
 
 	nodeDownFiring := e.evaluateNodeDown(ctx, rules, n, now)
@@ -474,6 +487,41 @@ func disabledReset(s State, now time.Time) (State, bool) {
 // this call (EndMuteAfterExpiry's own guard is what catches that), or the
 // write itself failed (logged here; the node is simply skipped rather
 // than evaluated against states that may still need to stay frozen).
+// announceEnrolled sends one "new server joined" notification for a node
+// first seen within NodeEnrolledWindow. The event id is fixed by the node
+// and its first-seen time, so repeated ticks and restarts send one card per
+// channel.
+func (e *Evaluator) announceEnrolled(ctx context.Context, n EvalNode, now time.Time) {
+	if n.FirstSeenAt.IsZero() || now.Sub(n.FirstSeenAt) >= NodeEnrolledWindow || n.FirstSeenAt.After(now) {
+		return
+	}
+	id := fmt.Sprintf("%s:%s:%d", TriggerNodeEnrolled, n.NodeID, n.FirstSeenAt.Unix())
+	e.enrolledMu.Lock()
+	_, sent := e.enrolledSent[id]
+	e.enrolledMu.Unlock()
+	if sent {
+		return
+	}
+	err := e.notifier.Notify(ctx, Notification{
+		EventID: id, Kind: KindFiring, Trigger: TriggerNodeEnrolled, NodeID: n.NodeID,
+		Severity: SeverityWarning, Title: "New server joined",
+		Message: "A new server started reporting to Atlas.",
+	})
+	if err != nil {
+		e.logger.ErrorContext(ctx, "could not enqueue the new server notification",
+			slog.String("node_id", n.NodeID), slog.String("error", Redact(err.Error())))
+		return
+	}
+	e.enrolledMu.Lock()
+	for k, first := range e.enrolledSent {
+		if now.Sub(first) >= NodeEnrolledWindow {
+			delete(e.enrolledSent, k) // past the window: never looked up again
+		}
+	}
+	e.enrolledSent[id] = n.FirstSeenAt
+	e.enrolledMu.Unlock()
+}
+
 func (e *Evaluator) endExpiredMute(ctx context.Context, n EvalNode, now time.Time) (did bool) {
 	did, err := e.states.EndMuteAfterExpiry(ctx, n.NodeID, now)
 	if err != nil {

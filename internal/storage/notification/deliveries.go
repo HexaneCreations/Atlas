@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -173,6 +174,9 @@ func (r *Repository) ListDeliveries(ctx context.Context, filter corenotification
 		args = append(args, v)
 		return fmt.Sprintf("$%d", len(args))
 	}
+	// A running test fire's rows are not part of the log.
+	prefix := arg(corenotification.TestFireEventPrefix)
+	q += " AND left(event_id, length(" + prefix + ")) <> " + prefix
 	if filter.ChannelID != "" {
 		q += " AND channel_id = " + arg(filter.ChannelID)
 	}
@@ -355,4 +359,19 @@ func (r *Repository) SweepDeliveries(ctx context.Context, now time.Time) (coreno
 	}
 	res.Expired = tag.RowsAffected()
 	return res, nil
+}
+
+// DeleteTestFireDeliveries implements [corenotification.DeliveryStore].
+func (r *Repository) DeleteTestFireDeliveries(ctx context.Context, prefix string, createdBefore time.Time) (int64, error) {
+	const op = "notification.Repository.DeleteTestFireDeliveries"
+	if !strings.HasPrefix(prefix, corenotification.TestFireEventPrefix) {
+		return 0, errs.New(errs.CodeInternal, "not a test fire prefix").WithOp(op)
+	}
+	tag, err := r.pool.Exec(ctx, `
+		DELETE FROM notification_deliveries
+		WHERE left(event_id, length($1)) = $1 AND created_at < $2`, prefix, createdBefore)
+	if err != nil {
+		return 0, errs.Wrap(err, errs.CodeUnavailable, "could not delete test fire deliveries").WithOp(op)
+	}
+	return tag.RowsAffected(), nil
 }

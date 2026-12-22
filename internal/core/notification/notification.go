@@ -123,6 +123,9 @@ const (
 	TriggerWebsiteCertExpiry Trigger = "website_cert_expiry"
 	// TriggerDatabaseDown has a database monitor as its subject.
 	TriggerDatabaseDown Trigger = "database_down"
+	// TriggerNodeEnrolled announces a node seen for the first time. It is an
+	// announcement, not a rule: it is deliberately not in [KnownTriggers].
+	TriggerNodeEnrolled Trigger = "node_enrolled"
 )
 
 // KnownTriggers are every trigger a rule may name.
@@ -397,10 +400,12 @@ type Delivery struct {
 	// NodeName and NodeAddress, or MonitorName and MonitorHost, are
 	// resolved by [Engine] just before Send and never stored; "" when
 	// unknown.
-	NodeName      string
-	NodeAddress   string
-	MonitorName   string
-	MonitorHost   string
+	NodeName    string
+	NodeAddress string
+	MonitorName string
+	MonitorHost string
+	// Synthetic marks a card that is not a real alert; never stored.
+	Synthetic     Synthetic
 	Status        Status
 	Attempts      int
 	NextAttemptAt time.Time

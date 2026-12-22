@@ -54,6 +54,9 @@ import type {
   TestMonitorRequest,
   TestMonitorResponse,
   TestNotificationResponse,
+  NotificationSampleType,
+  NotificationTestFireType,
+  TestFireResponse,
   UserAccessResponse,
 } from "./types";
 
@@ -454,6 +457,31 @@ export async function testNotificationDraft(body: TestNotificationDraftRequest):
     body: JSON.stringify(body),
   });
   return (await response.json()) as TestNotificationResponse;
+}
+
+/** Sends one sample card, fixed fake data, to a saved Teams channel. */
+export async function sendNotificationSample(
+  channelID: string,
+  type: NotificationSampleType,
+): Promise<TestNotificationResponse> {
+  return sendJSON<TestNotificationResponse>(
+    `/notifications/channels/${encodeURIComponent(channelID)}/sample`,
+    "POST",
+    { type },
+  );
+}
+
+/** Runs a synthetic alert through the real pipeline to one saved Teams
+ *  channel: it fires now and recovers on its own. */
+export async function startNotificationTestFire(
+  channelID: string,
+  type: NotificationTestFireType,
+): Promise<TestFireResponse> {
+  return sendJSON<TestFireResponse>(
+    `/notifications/channels/${encodeURIComponent(channelID)}/test-fire`,
+    "POST",
+    { type },
+  );
 }
 
 export async function fetchNotificationDeliveries(

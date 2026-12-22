@@ -127,6 +127,9 @@ type Deps struct {
 	// NotificationTestLimiter bounds test sends. Nil uses
 	// [notification.NewTestLimiter]: test sends are never unthrottled.
 	NotificationTestLimiter *notification.TestLimiter
+	// NotificationTestFireLimiter bounds test fires, apart from test sends.
+	// Nil uses [notification.NewTestLimiter].
+	NotificationTestFireLimiter *notification.TestLimiter
 	// NodeAlerts mutes and archives nodes. It needs no encryption key. Nil
 	// makes its endpoints answer 503.
 	NodeAlerts NodeAlertStore
@@ -330,6 +333,9 @@ func NewHandler(deps Deps) *Handler {
 	if deps.NotificationTestLimiter == nil {
 		deps.NotificationTestLimiter = notification.NewTestLimiter(time.Now)
 	}
+	if deps.NotificationTestFireLimiter == nil {
+		deps.NotificationTestFireLimiter = notification.NewTestLimiter(time.Now)
+	}
 	if deps.MonitorTestLimiter == nil {
 		deps.MonitorTestLimiter = notification.NewTestLimiter(time.Now)
 	}
@@ -473,6 +479,8 @@ func (h *Handler) Mount(mux Registrar) {
 	mux.Handle("DELETE "+Prefix+"/notifications/channels/{channelID}", httpx.Handler(h.DeleteNotificationChannel))
 	mux.Handle("POST "+Prefix+"/notifications/channels/test", httpx.Handler(h.TestNotificationDraft))
 	mux.Handle("POST "+Prefix+"/notifications/channels/{channelID}/test", httpx.Handler(h.TestNotificationChannel))
+	mux.Handle("POST "+Prefix+"/notifications/channels/{channelID}/sample", httpx.Handler(h.SampleNotificationChannel))
+	mux.Handle("POST "+Prefix+"/notifications/channels/{channelID}/test-fire", httpx.Handler(h.TestFireNotificationChannel))
 	mux.Handle("GET "+Prefix+"/notifications/deliveries", httpx.Handler(h.ListNotificationDeliveries))
 	mux.Handle("GET "+Prefix+"/notifications/rules", httpx.Handler(h.ListGlobalAlertRules))
 	mux.Handle("PUT "+Prefix+"/notifications/rules/{ruleKey}", httpx.Handler(h.SetGlobalAlertRule))

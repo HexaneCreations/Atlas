@@ -27,6 +27,20 @@ const testSendTimeout = notification.DefaultSendTimeout + 5*time.Second
 type NotificationTester interface {
 	SendTest(ctx context.Context, channelID string) (notification.SendTestOutcome, error)
 	PrepareDraftTest(ctx context.Context, in notification.ChannelInput, channelID string) (*notification.DraftTest, error)
+	SendSample(ctx context.Context, channelID string, t notification.SampleType) (notification.SendTestOutcome, error)
+	StartTestFire(ctx context.Context, channelID string, t notification.TestFireType) (notification.TestFireOutcome, error)
+}
+
+// TestFireResponse is a started test fire: the firing card's outcome, and
+// how long until its Resolved card.
+type TestFireResponse struct {
+	TestNotificationResponse
+	RecoversInSeconds int `json:"recovers_in_seconds"`
+}
+
+// SampleNotificationRequest names the sample card to send.
+type SampleNotificationRequest struct {
+	Type string `json:"type"`
 }
 
 // TestNotificationDraftRequest is a draft channel to test: a create request,
@@ -69,8 +83,12 @@ func (h *Handler) notificationTester(r *http.Request, op string) (NotificationTe
 }
 
 func (h *Handler) allowTest(w http.ResponseWriter, r *http.Request, target, op string) error {
+	return h.allowWith(h.deps.NotificationTestLimiter, w, r, target, op)
+}
+
+func (h *Handler) allowWith(limiter *notification.TestLimiter, w http.ResponseWriter, r *http.Request, target, op string) error {
 	principal, _ := session.PrincipalFrom(r.Context())
-	retryAfter, ok := h.deps.NotificationTestLimiter.Allow(principal.UserID, target)
+	retryAfter, ok := limiter.Allow(principal.UserID, target)
 	if ok {
 		return nil
 	}
@@ -144,5 +162,82 @@ func (h *Handler) TestNotificationDraft(w http.ResponseWriter, r *http.Request) 
 	logAdminAction(r, "notification draft tested", slog.String("channel_id", draft.ChannelID),
 		slog.String("channel_type", req.Type), slog.Bool("ok", outcome.Delivered))
 	httpx.JSON(w, r, http.StatusOK, TestNotificationResponse{OK: outcome.Delivered, Error: outcome.Error})
+	return nil
+}
+
+// SampleNotificationChannel sends one sample card, fixed fake data clearly
+// marked as a sample, to a saved Teams channel. Nothing is stored. It shares
+// the test sends' permission and rate limit.
+func (h *Handler) SampleNotificationChannel(w http.ResponseWriter, r *http.Request) error {
+	const op = "v1.Handler.SampleNotificationChannel"
+	tester, store, err := h.notificationTester(r, op)
+	if err != nil {
+		return err
+	}
+	var req SampleNotificationRequest
+	if err := decodeStrict(r, &req); err != nil {
+		return errs.New(errs.CodeInvalidArgument, "invalid request body").WithOp(op)
+	}
+	sample, err := notification.ParseSampleType(req.Type)
+	if err != nil {
+		return err
+	}
+	channel, err := store.GetChannel(r.Context(), r.PathValue("channelID"))
+	if err != nil {
+		return err
+	}
+	if err := h.allowTest(w, r, "channel:"+channel.ID, op); err != nil {
+		return err
+	}
+
+	ctx, cancel := testContext(r)
+	defer cancel()
+	outcome, err := tester.SendSample(ctx, channel.ID, sample)
+	if err != nil {
+		return err
+	}
+	logAdminAction(r, "notification sample sent", slog.String("channel_id", channel.ID),
+		slog.String("sample_type", string(sample)), slog.Bool("ok", outcome.Delivered))
+	httpx.JSON(w, r, http.StatusOK, TestNotificationResponse{OK: outcome.Delivered, Error: outcome.Error})
+	return nil
+}
+
+// TestFireNotificationChannel runs a synthetic alert through the real alert
+// pipeline to one saved Teams channel: the firing card now, the Resolved
+// card a minute later. Only one runs at a time, under its own rate limit.
+func (h *Handler) TestFireNotificationChannel(w http.ResponseWriter, r *http.Request) error {
+	const op = "v1.Handler.TestFireNotificationChannel"
+	tester, store, err := h.notificationTester(r, op)
+	if err != nil {
+		return err
+	}
+	var req SampleNotificationRequest
+	if err := decodeStrict(r, &req); err != nil {
+		return errs.New(errs.CodeInvalidArgument, "invalid request body").WithOp(op)
+	}
+	typ, err := notification.ParseTestFireType(req.Type)
+	if err != nil {
+		return err
+	}
+	channel, err := store.GetChannel(r.Context(), r.PathValue("channelID"))
+	if err != nil {
+		return err
+	}
+	if err := h.allowWith(h.deps.NotificationTestFireLimiter, w, r, "channel:"+channel.ID, op); err != nil {
+		return err
+	}
+
+	ctx, cancel := testContext(r)
+	defer cancel()
+	outcome, err := tester.StartTestFire(ctx, channel.ID, typ)
+	if err != nil {
+		return err
+	}
+	logAdminAction(r, "notification test fire started", slog.String("channel_id", channel.ID),
+		slog.String("test_fire_type", string(typ)), slog.Bool("ok", outcome.Delivered))
+	httpx.JSON(w, r, http.StatusOK, TestFireResponse{
+		TestNotificationResponse: TestNotificationResponse{OK: outcome.Delivered, Error: outcome.Error},
+		RecoversInSeconds:        int(outcome.RecoversIn.Seconds()),
+	})
 	return nil
 }

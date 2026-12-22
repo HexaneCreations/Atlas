@@ -1,10 +1,13 @@
-import { ApiError } from "../../api/client";
+import { ApiError, type sendNotificationSample, type startNotificationTestFire } from "../../api/client";
 import type {
   NotificationChannel,
   NotificationChannelRequest,
   NotificationDelivery,
   NotificationChannelType,
+  NotificationSampleType,
   NotificationSeverity,
+  NotificationTestFireType,
+  TestFireResponse,
   TestNotificationDraftRequest,
   TestNotificationResponse,
 } from "../../api/types";
@@ -282,4 +285,101 @@ const KIND_PREFIX: Partial<Record<NotificationDelivery["kind"], string>> = {
 export function deliveryTitle(d: Pick<NotificationDelivery, "kind" | "title" | "trigger">): string {
   const title = d.title === undefined || d.title === "" ? d.trigger : d.title;
   return (KIND_PREFIX[d.kind] ?? "") + title;
+}
+
+/** Every sample card, in the order the server lists them. */
+export const SAMPLE_TYPES: { value: NotificationSampleType; label: string }[] = [
+  { value: "node_down", label: "Node down" },
+  { value: "node_recovered", label: "Node recovered" },
+  { value: "container_exited", label: "Container exited" },
+  { value: "container_recovered", label: "Container recovered" },
+  { value: "disk_high", label: "Disk high" },
+  { value: "disk_recovered", label: "Disk recovered" },
+  { value: "memory_high", label: "Memory high" },
+  { value: "website_down", label: "Website down" },
+  { value: "website_recovered", label: "Website recovered" },
+  { value: "database_down", label: "Database down" },
+  { value: "database_recovered", label: "Database recovered" },
+  { value: "database_login_failed", label: "Database login failed" },
+];
+
+/** The alerts a test fire can run: the firing samples. */
+export const TEST_FIRE_TYPES: { value: NotificationTestFireType; label: string }[] = [
+  { value: "node_down", label: "Node down" },
+  { value: "container_exited", label: "Container exited" },
+  { value: "disk_high", label: "Disk high" },
+  { value: "memory_high", label: "Memory high" },
+  { value: "website_down", label: "Website down" },
+  { value: "database_down", label: "Database down" },
+  { value: "database_login_failed", label: "Database login failed" },
+];
+
+/** Shown with every test fire: what happens next, and what a restart does. */
+export const TEST_FIRE_HINT =
+  "Sends a TEST alert to this channel only. It recovers on its own after 60 s; if Atlas restarts before then, no Resolved card is sent.";
+
+const NOT_DELIVERED = "Teams did not accept the card. Check the channel's Workflow URL.";
+
+/** A sample send's result in plain words: "Sent", or what went wrong. Never
+ *  the server's own message. */
+export function sampleResultText(result: TestNotificationResponse | undefined, err?: unknown): string {
+  if (result) return result.ok ? "Sent" : NOT_DELIVERED;
+  return requestErrorText(err, "sample cards", "Could not send the sample. Try again.");
+}
+
+/** A test fire's result in plain words. */
+export function testFireResultText(result: TestFireResponse | undefined, err?: unknown): string {
+  if (result) return result.ok ? `Sent. Recovers in ${String(result.recovers_in_seconds)} s` : NOT_DELIVERED;
+  if (err instanceof ApiError && err.code === "already_exists") {
+    return "A test fire is already running. Wait for it to recover, then try again.";
+  }
+  return requestErrorText(err, "a test fire", "Could not start the test fire. Try again.");
+}
+
+function requestErrorText(err: unknown, what: string, fallback: string): string {
+  if (!(err instanceof ApiError)) return "Could not reach Atlas. Check your connection and try again.";
+  switch (err.code) {
+    case "rate_limited":
+      return err.retryAfterSeconds
+        ? `Too many tests in a short time. Try again in ${String(err.retryAfterSeconds)} seconds.`
+        : "Too many tests in a short time. Try again shortly.";
+    case "permission_denied":
+      return "You do not have permission to do this.";
+    case "unauthenticated":
+      return "Your session has ended. Sign in again.";
+    case "not_found":
+      return "This channel no longer exists. Someone may have deleted it.";
+    case "unavailable":
+      return "Notifications are not available right now. Try again later.";
+    case "invalid_argument":
+      return `Only a Teams channel can receive ${what}.`;
+    default:
+      return fallback;
+  }
+}
+
+/** Sends one sample and returns its result in plain words. */
+export async function runSample(
+  send: typeof sendNotificationSample,
+  channelID: string,
+  type: NotificationSampleType,
+): Promise<string> {
+  try {
+    return sampleResultText(await send(channelID, type));
+  } catch (err) {
+    return sampleResultText(undefined, err);
+  }
+}
+
+/** Starts a test fire and returns its result in plain words. */
+export async function runTestFire(
+  start: typeof startNotificationTestFire,
+  channelID: string,
+  type: NotificationTestFireType,
+): Promise<string> {
+  try {
+    return testFireResultText(await start(channelID, type));
+  } catch (err) {
+    return testFireResultText(undefined, err);
+  }
 }

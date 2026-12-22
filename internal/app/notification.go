@@ -139,6 +139,24 @@ func (p *notificationPipeline) SendTest(ctx context.Context, channelID string) (
 	return engine.SendTest(ctx, channelID)
 }
 
+// SendSample implements [v1.NotificationTester].
+func (p *notificationPipeline) SendSample(ctx context.Context, channelID string, t corenotification.SampleType) (corenotification.SendTestOutcome, error) {
+	engine, err := p.runningEngine()
+	if err != nil {
+		return corenotification.SendTestOutcome{}, err
+	}
+	return engine.SendSample(ctx, channelID, t)
+}
+
+// StartTestFire implements [v1.NotificationTester].
+func (p *notificationPipeline) StartTestFire(ctx context.Context, channelID string, t corenotification.TestFireType) (corenotification.TestFireOutcome, error) {
+	engine, err := p.runningEngine()
+	if err != nil {
+		return corenotification.TestFireOutcome{}, err
+	}
+	return engine.StartTestFire(ctx, channelID, t)
+}
+
 // PrepareDraftTest implements [v1.NotificationTester].
 func (p *notificationPipeline) PrepareDraftTest(ctx context.Context, in corenotification.ChannelInput, channelID string) (*corenotification.DraftTest, error) {
 	engine, err := p.runningEngine()
@@ -162,7 +180,7 @@ func (a evaluatorNodeAdapter) ListNodes(ctx context.Context) ([]corenotification
 	out := make([]corenotification.EvalNode, 0, len(nodes))
 	for _, n := range nodes {
 		out = append(out, corenotification.EvalNode{
-			NodeID: n.NodeID, LastSeenAt: n.LastSeenAt,
+			NodeID: n.NodeID, LastSeenAt: n.LastSeenAt, FirstSeenAt: n.FirstSeenAt,
 			ArchivedAt: n.ArchivedAt, AlertsMutedUntil: n.AlertsMutedUntil,
 		})
 	}

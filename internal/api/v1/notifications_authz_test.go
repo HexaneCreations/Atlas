@@ -62,6 +62,8 @@ func notificationActions() []struct {
 		{guardAction{"update channel", http.MethodPut, "/notifications/channels/chan-1", body}, http.StatusOK},
 		{guardAction{"delete channel", http.MethodDelete, "/notifications/channels/chan-1", ""}, http.StatusNoContent},
 		{guardAction{"test channel", http.MethodPost, "/notifications/channels/chan-1/test", ""}, http.StatusOK},
+		{guardAction{"send sample", http.MethodPost, "/notifications/channels/chan-1/sample", `{"type":"node_down"}`}, http.StatusOK},
+		{guardAction{"test fire", http.MethodPost, "/notifications/channels/chan-1/test-fire", `{"type":"node_down"}`}, http.StatusOK},
 		{guardAction{"test draft", http.MethodPost, "/notifications/channels/test", draftBody("https://hooks.example.com/x")}, http.StatusOK},
 		{guardAction{"list deliveries", http.MethodGet, "/notifications/deliveries", ""}, http.StatusOK},
 	}

@@ -27,12 +27,15 @@ type recordingSender struct {
 	mu      sync.Mutex
 	err     error
 	secrets []string
+	sent    []notification.Delivery
+	to      []string
 }
 
-func (s *recordingSender) Send(_ context.Context, _ notification.Channel, secret string, _ notification.Delivery) error {
+func (s *recordingSender) Send(_ context.Context, c notification.Channel, secret string, d notification.Delivery) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.secrets = append(s.secrets, secret)
+	s.sent, s.to = append(s.sent, d), append(s.to, c.ID)
 	return s.err
 }
 
@@ -92,6 +95,20 @@ func (s *engineStore) MarkRetry(context.Context, string, int, time.Time, string)
 func (s *engineStore) ClaimDue(context.Context, time.Time, time.Time, int) ([]notification.Delivery, error) {
 	return nil, nil
 }
+func (s *engineStore) DeleteTestFireDeliveries(_ context.Context, prefix string, _ time.Time) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	kept := s.deliveries[:0]
+	for _, d := range s.deliveries {
+		if !strings.HasPrefix(d.EventID, prefix) {
+			kept = append(kept, d)
+		}
+	}
+	n := int64(len(s.deliveries) - len(kept))
+	s.deliveries = kept
+	return n, nil
+}
+
 func (s *engineStore) SweepDeliveries(context.Context, time.Time) (notification.SweepResult, error) {
 	return notification.SweepResult{}, nil
 }
@@ -158,6 +175,7 @@ func newTestSendFixture(t *testing.T) *testSendFixture {
 	srv := newWriteEndpointTestServer(t, u, roleAuthorizer{role: user.RoleSuperadmin}, f.store, func(d *api.Deps) {
 		d.NotificationTester = newFakeTester(f.store, f.sender)
 		d.NotificationTestLimiter = notification.NewTestLimiter(func() time.Time { return f.now })
+		d.NotificationTestFireLimiter = notification.NewTestLimiter(func() time.Time { return f.now })
 	})
 	// Requests carry the server's own logger; capture what handlers write.
 	logger := slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
@@ -394,4 +412,146 @@ func mustJSON(t *testing.T, v any) []byte {
 		t.Fatal(err)
 	}
 	return raw
+}
+
+func TestSendSampleReachesOnlyTheSelectedChannel(t *testing.T) {
+	f := newTestSendFixture(t)
+	secret := `{"url":"https://example.logic.azure.com/workflows/` + secretPath + `"}`
+	var ids []string
+	for _, name := range []string{"teams-a", "teams-b"} {
+		ids = append(ids, f.store.put(name, notification.ChannelInput{
+			Name: name, Type: notification.ChannelTeams, Enabled: true, MinSeverity: notification.SeverityWarning, Secret: &secret,
+		}).ID)
+	}
+	sender := f.sender
+
+	for i, typ := range notification.SampleTypes {
+		f.now = f.now.Add(time.Minute)
+		resp, raw := f.post("/notifications/channels/"+ids[1]+"/sample", `{"type":"`+string(typ)+`"}`)
+		f.wantOutcome(resp, raw, true)
+		f.noLeak(raw)
+		if len(sender.sent) != i+1 || sender.to[i] != ids[1] {
+			t.Fatalf("%s: sent to %v, want only %s", typ, sender.to, ids[1])
+		}
+		if d := sender.sent[i]; d.Synthetic != notification.SyntheticSample {
+			t.Errorf("%s: delivery not marked as a sample: %+v", typ, d)
+		}
+	}
+	if len(f.store.deliveries) != 0 {
+		t.Errorf("a sample was recorded in the delivery log: %+v", f.store.deliveries)
+	}
+	if !strings.Contains(f.logs.String(), `"msg":"notification sample sent"`) {
+		t.Errorf("no admin log line for the sample: %s", f.logs.String())
+	}
+}
+
+func TestSendSampleRefusals(t *testing.T) {
+	f := newTestSendFixture(t)
+	secret := `{"url":"https://example.logic.azure.com/workflows/x"}`
+	teams := f.store.put("teams", notification.ChannelInput{Name: "teams", Type: notification.ChannelTeams, Secret: &secret}).ID
+	sender := f.sender
+
+	for _, tc := range []struct {
+		name, path, body string
+		want             int
+	}{
+		{"unknown type", "/notifications/channels/" + teams + "/sample", `{"type":"node_exploded"}`, http.StatusBadRequest},
+		{"no type", "/notifications/channels/" + teams + "/sample", `{}`, http.StatusBadRequest},
+		{"extra field", "/notifications/channels/" + teams + "/sample", `{"type":"node_down","channel_id":"chan-1"}`, http.StatusBadRequest},
+		{"webhook channel", "/notifications/channels/chan-1/sample", `{"type":"node_down"}`, http.StatusBadRequest},
+	} {
+		f.now = f.now.Add(time.Minute)
+		if resp, raw := f.post(tc.path, tc.body); resp.StatusCode != tc.want {
+			t.Errorf("%s: %d %s, want %d", tc.name, resp.StatusCode, raw, tc.want)
+		}
+	}
+	if len(sender.sent) != 0 {
+		t.Errorf("a refused sample was sent: %+v", sender.to)
+	}
+}
+
+func TestSendSampleSharesTheTestRateLimit(t *testing.T) {
+	f := newTestSendFixture(t)
+	secret := `{"url":"https://example.logic.azure.com/workflows/x"}`
+	teams := f.store.put("teams", notification.ChannelInput{Name: "teams", Type: notification.ChannelTeams, Secret: &secret}).ID
+
+	resp, raw := f.post("/notifications/channels/"+teams+"/sample", `{"type":"disk_high"}`)
+	f.wantOutcome(resp, raw, true)
+	resp, raw = f.post("/notifications/channels/"+teams+"/sample", `{"type":"disk_high"}`)
+	if resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("second sample: %d %s, want 429 with Retry-After", resp.StatusCode, raw)
+	}
+	// The test send right after counts against the same limit.
+	if resp, raw := f.post("/notifications/channels/"+teams+"/test", ""); resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("test after a sample: %d %s, want 429", resp.StatusCode, raw)
+	}
+}
+
+func TestTestFireReachesOnlyTheSelectedChannel(t *testing.T) {
+	f := newTestSendFixture(t)
+	secret := `{"url":"https://example.logic.azure.com/workflows/` + secretPath + `"}`
+	a := f.store.put("teams-a", notification.ChannelInput{Name: "teams-a", Type: notification.ChannelTeams, Enabled: true, MinSeverity: notification.SeverityWarning, Secret: &secret}).ID
+	b := f.store.put("teams-b", notification.ChannelInput{Name: "teams-b", Type: notification.ChannelTeams, Secret: &secret}).ID
+
+	resp, raw := f.post("/notifications/channels/"+b+"/test-fire", `{"type":"container_exited"}`)
+	var out struct {
+		OK         bool   `json:"ok"`
+		Error      string `json:"error"`
+		RecoversIn int    `json:"recovers_in_seconds"`
+	}
+	if err := json.Unmarshal([]byte(raw), &out); err != nil || resp.StatusCode != http.StatusOK || !out.OK || out.RecoversIn != 60 {
+		t.Fatalf("test fire: %d %s, want 200 ok recovering in 60 s", resp.StatusCode, raw)
+	}
+	f.noLeak(raw)
+	if len(f.sender.to) != 1 || f.sender.to[0] != b || f.sender.sent[0].Synthetic != notification.SyntheticTest {
+		t.Errorf("sent to %v (%+v), want one marked test fire to %s and nothing to %s", f.sender.to, f.sender.sent, b, a)
+	}
+	if !strings.Contains(f.logs.String(), `"msg":"notification test fire started"`) {
+		t.Errorf("no admin log line for the test fire: %s", f.logs.String())
+	}
+
+	// A second test fire while the first runs is refused, on any channel.
+	f.now = f.now.Add(time.Minute)
+	if resp, raw := f.post("/notifications/channels/"+a+"/test-fire", `{"type":"node_down"}`); resp.StatusCode != http.StatusConflict {
+		t.Errorf("concurrent test fire: %d %s, want 409", resp.StatusCode, raw)
+	}
+	if len(f.sender.to) != 1 {
+		t.Errorf("a refused test fire sent something: %v", f.sender.to)
+	}
+}
+
+func TestTestFireRefusalsAndRateLimit(t *testing.T) {
+	f := newTestSendFixture(t)
+	secret := `{"url":"https://example.logic.azure.com/workflows/x"}`
+	teams := f.store.put("teams", notification.ChannelInput{Name: "teams", Type: notification.ChannelTeams, Secret: &secret}).ID
+	for _, tc := range []struct {
+		name, path, body string
+		want             int
+	}{
+		{"unknown type", "/notifications/channels/" + teams + "/test-fire", `{"type":"node_exploded"}`, http.StatusBadRequest},
+		{"recovered type", "/notifications/channels/" + teams + "/test-fire", `{"type":"node_recovered"}`, http.StatusBadRequest},
+		{"extra field", "/notifications/channels/" + teams + "/test-fire", `{"type":"node_down","channel_ids":["x"]}`, http.StatusBadRequest},
+		{"webhook channel", "/notifications/channels/chan-1/test-fire", `{"type":"node_down"}`, http.StatusBadRequest},
+	} {
+		f.now = f.now.Add(time.Minute)
+		if resp, raw := f.post(tc.path, tc.body); resp.StatusCode != tc.want {
+			t.Errorf("%s: %d %s, want %d", tc.name, resp.StatusCode, raw, tc.want)
+		}
+	}
+	if len(f.sender.to) != 0 {
+		t.Fatalf("a refused test fire sent something: %v", f.sender.to)
+	}
+
+	// Its own limit: a test send just before does not count against it.
+	f.now = f.now.Add(time.Minute)
+	if resp, raw := f.post("/notifications/channels/"+teams+"/test", ""); resp.StatusCode != http.StatusOK {
+		t.Fatalf("test send: %d %s", resp.StatusCode, raw)
+	}
+	if resp, raw := f.post("/notifications/channels/"+teams+"/test-fire", `{"type":"memory_high"}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("test fire right after a test send: %d %s, want 200", resp.StatusCode, raw)
+	}
+	resp, raw := f.post("/notifications/channels/"+teams+"/test-fire", `{"type":"memory_high"}`)
+	if resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" {
+		t.Errorf("test fire right after another: %d %s, want 429 with Retry-After", resp.StatusCode, raw)
+	}
 }

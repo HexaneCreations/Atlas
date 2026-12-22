@@ -122,6 +122,19 @@ func (f *fakeDeliveryStore) ClaimByEvent(_ context.Context, eventID, channelID s
 	return Delivery{}, false, nil
 }
 
+func (f *fakeDeliveryStore) DeleteTestFireDeliveries(_ context.Context, prefix string, createdBefore time.Time) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var n int64
+	for id, d := range f.deliveries {
+		if strings.HasPrefix(d.EventID, prefix) && d.CreatedAt.Before(createdBefore) {
+			delete(f.deliveries, id)
+			n++
+		}
+	}
+	return n, nil
+}
+
 func (f *fakeDeliveryStore) SweepDeliveries(_ context.Context, now time.Time) (SweepResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

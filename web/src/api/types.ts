@@ -984,6 +984,38 @@ export interface TestNotificationDraftRequest extends NotificationChannelRequest
   channel_id?: string;
 }
 
+/** A sample card POST /api/v1/notifications/channels/{id}/sample can send. */
+export type NotificationSampleType =
+  | "node_down"
+  | "node_recovered"
+  | "container_exited"
+  | "container_recovered"
+  | "disk_high"
+  | "disk_recovered"
+  | "memory_high"
+  | "website_down"
+  | "website_recovered"
+  | "database_down"
+  | "database_recovered"
+  | "database_login_failed";
+
+/** An alert POST /api/v1/notifications/channels/{id}/test-fire can run. */
+export type NotificationTestFireType =
+  | "node_down"
+  | "container_exited"
+  | "disk_high"
+  | "memory_high"
+  | "website_down"
+  | "database_down"
+  | "database_login_failed";
+
+/** A started test fire: its firing card's outcome. */
+export interface TestFireResponse {
+  ok: boolean;
+  error: string;
+  recovers_in_seconds: number;
+}
+
 /** `error` is one of the server's fixed category messages, empty when ok. */
 export interface TestNotificationResponse {
   ok: boolean;

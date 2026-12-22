@@ -115,6 +115,9 @@ type DeliveryStore interface {
 	// SweepDeliveries deletes finished deliveries past their retention
 	// window and marks a delivery that has sat pending too long as failed.
 	SweepDeliveries(ctx context.Context, now time.Time) (SweepResult, error)
+	// DeleteTestFireDeliveries deletes the deliveries whose event id starts
+	// with prefix and that were created before createdBefore.
+	DeleteTestFireDeliveries(ctx context.Context, prefix string, createdBefore time.Time) (int64, error)
 }
 
 // Engine enqueues events and, on its own schedule, delivers what is due.
@@ -157,6 +160,8 @@ type Engine struct {
 	// burst of Notify calls coalesces into a single extra tick rather than
 	// queuing one per call.
 	wake chan struct{}
+
+	testFire *TestFirer
 }
 
 // Options configures an [Engine].
@@ -189,6 +194,10 @@ type Options struct {
 	Lease time.Duration
 	// RetentionInterval is how often old deliveries are swept.
 	RetentionInterval time.Duration
+	// TestFireNow and TestFireAfter are a test fire's clock; nil for the
+	// real one.
+	TestFireNow   func() time.Time
+	TestFireAfter func(time.Duration) <-chan time.Time
 }
 
 // NewEngine builds an Engine. It does not dispatch anything until Run.
@@ -220,7 +229,7 @@ func NewEngine(opts Options) *Engine {
 	if opts.RetentionInterval <= 0 {
 		opts.RetentionInterval = DefaultRetentionInterval
 	}
-	return &Engine{
+	e := &Engine{
 		channels: opts.Channels, deliveries: opts.Deliveries, senders: opts.Senders, nodeInfo: opts.NodeInfo,
 		monitorCh: opts.MonitorChannels, monitorInf: opts.MonitorInfo, logger: opts.Logger,
 		maxAttempts: opts.MaxAttempts, backoffBase: opts.BackoffBase, backoffMax: opts.BackoffMax,
@@ -228,6 +237,13 @@ func NewEngine(opts Options) *Engine {
 		lease: opts.Lease, retentionInterval: opts.RetentionInterval,
 		wake: make(chan struct{}, 1),
 	}
+	e.testFire = newTestFirer(e, opts.Logger, opts.TestFireNow, opts.TestFireAfter)
+	return e
+}
+
+// StartTestFire starts a test fire; see [TestFirer].
+func (e *Engine) StartTestFire(ctx context.Context, channelID string, t TestFireType) (TestFireOutcome, error) {
+	return e.testFire.Start(ctx, channelID, t)
 }
 
 // Notify enqueues n for delivery to every enabled channel.
@@ -320,6 +336,10 @@ func (e *Engine) Run(ctx context.Context) {
 	e.mu.Unlock()
 	defer e.wg.Done()
 
+	// No test fire survives a restart: what one left is deleted before
+	// anything could send it.
+	e.cleanTestFires(ctx, time.Now().Add(time.Minute))
+
 	ticker := time.NewTicker(e.dispatchInterval)
 	defer ticker.Stop()
 	retention := time.NewTicker(e.retentionInterval)
@@ -359,6 +379,7 @@ func (e *Engine) Run(ctx context.Context) {
 // supplied by the caller's shutdown deadline rather than a constant this
 // package would otherwise have to invent.
 func (e *Engine) Stop(ctx context.Context) {
+	e.testFire.Stop()
 	e.mu.Lock()
 	stopCh := e.stopCh
 	e.stopCh = nil
@@ -548,6 +569,9 @@ func (e *Engine) send(ctx context.Context, channel Channel, d Delivery, onFailur
 		return err
 	}
 
+	if isTestFire(d.EventID) {
+		d = markTestFire(d)
+	}
 	if err := sender.Send(ctx, channel, secret, d); err != nil {
 		onFailure(ctx, d, err)
 		return err
@@ -633,6 +657,7 @@ func testNotification(channelName string) Notification {
 // [DeliveryStore.SweepDeliveries] and, for the actual windows,
 // storagenotification.DeliveredRetention / FailedRetention / PendingExpiry.
 func (e *Engine) sweep(ctx context.Context) {
+	e.cleanTestFires(ctx, time.Now().Add(-testFireStaleAfter))
 	res, err := e.deliveries.SweepDeliveries(ctx, time.Now())
 	if err != nil {
 		e.logger.ErrorContext(ctx, "could not sweep old notification deliveries", slog.String("error", err.Error()))

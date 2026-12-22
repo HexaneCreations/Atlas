@@ -61,9 +61,11 @@ type Deps struct {
 	// uses the default limits.
 	NotificationTester      v1.NotificationTester
 	NotificationTestLimiter *corenotification.TestLimiter
-	NodeAlerts              v1.NodeAlertStore
-	NodeAlertRules          v1.NodeAlertRuleStore
-	GlobalAlertRules        v1.GlobalAlertRuleStore
+	// NotificationTestFireLimiter nil uses the default test fire limiter.
+	NotificationTestFireLimiter *corenotification.TestLimiter
+	NodeAlerts                  v1.NodeAlertStore
+	NodeAlertRules              v1.NodeAlertRuleStore
+	GlobalAlertRules            v1.GlobalAlertRuleStore
 	// Monitors, MonitorProbe and MonitorAllowPrivateTargets back the
 	// website monitoring endpoints; a nil store answers 503.
 	Monitors                   v1.MonitorStore
@@ -136,11 +138,12 @@ func New(deps Deps) http.Handler {
 		SLOStore:          deps.SLOStore,
 		NotificationStore: deps.NotificationStore,
 
-		NotificationTester:      deps.NotificationTester,
-		NotificationTestLimiter: deps.NotificationTestLimiter,
-		NodeAlerts:              deps.NodeAlerts,
-		NodeAlertRules:          deps.NodeAlertRules,
-		GlobalAlertRules:        deps.GlobalAlertRules,
+		NotificationTester:          deps.NotificationTester,
+		NotificationTestLimiter:     deps.NotificationTestLimiter,
+		NotificationTestFireLimiter: deps.NotificationTestFireLimiter,
+		NodeAlerts:                  deps.NodeAlerts,
+		NodeAlertRules:              deps.NodeAlertRules,
+		GlobalAlertRules:            deps.GlobalAlertRules,
 
 		Monitors:                   deps.Monitors,
 		MonitorProbe:               deps.MonitorProbe,

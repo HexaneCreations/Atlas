@@ -89,6 +89,9 @@ func buildCard(d Delivery, publicURL string) map[string]any {
 			addFact(recoveredDurationLabel(d.Trigger), durationText(*d.Details.OutageSeconds))
 		}
 	default:
+		if d.Trigger == TriggerNodeEnrolled {
+			break // an announcement, not a problem: no severity to show
+		}
 		addFact("Severity", string(d.Severity))
 	}
 	if d.MonitorID != "" {
@@ -96,7 +99,11 @@ func buildCard(d Delivery, publicURL string) map[string]any {
 			addFact(f[0], f[1])
 		}
 	} else {
-		addFact("Node", nodeLabel(d.NodeID, d.NodeName))
+		nodeFact := "Node"
+		if d.Trigger == TriggerNodeEnrolled {
+			nodeFact = "Server"
+		}
+		addFact(nodeFact, nodeLabel(d.NodeID, d.NodeName))
 		addFact("Address", d.NodeAddress)
 		addFact("Subject", d.Subject)
 		if d.Details.ExitCode != nil {
@@ -116,6 +123,9 @@ func buildCard(d Delivery, publicURL string) map[string]any {
 		body = append(body, map[string]any{"type": "FactSet", "facts": facts})
 	}
 	body = append(body, map[string]any{"type": "TextBlock", "text": d.Message, "wrap": true})
+	if _, footer := syntheticMarks(d.Synthetic); footer != "" {
+		body = append(body, map[string]any{"type": "TextBlock", "text": footer, "weight": "Bolder", "isSubtle": true, "wrap": true})
+	}
 	card := map[string]any{
 		"$schema":      "http://adaptivecards.io/schemas/adaptive-card.json",
 		"type":         "AdaptiveCard",
@@ -141,6 +151,9 @@ func cardTimeLines(d Delivery) []string {
 		case KindTest:
 			verb = "Sent"
 		}
+		if d.Trigger == TriggerNodeEnrolled {
+			verb = "Joined"
+		}
 		lines = append(lines, verb+" "+cardLocalTime(d.CreatedAt))
 	}
 	x := d.Details
@@ -162,6 +175,9 @@ func cardFallbackText(d Delivery) string {
 	}
 	if !d.CreatedAt.IsZero() {
 		lines = append(lines, d.CreatedAt.UTC().Format(cardTimeFormat))
+	}
+	if _, footer := syntheticMarks(d.Synthetic); footer != "" {
+		lines = append(lines, footer)
 	}
 	return strings.Join(lines, "\n")
 }
@@ -211,6 +227,11 @@ func nodeLabel(nodeID, name string) string {
 // trigger with no wording here, or a delivery with no subject name, falls
 // back to the delivery's own title.
 func cardTitle(d Delivery) string {
+	prefix, _ := syntheticMarks(d.Synthetic)
+	return prefix + plainTitle(d)
+}
+
+func plainTitle(d Delivery) string {
 	if d.Kind == KindTest {
 		return d.Title
 	}
@@ -247,6 +268,8 @@ func triggerTitles(d Delivery) (firing, recovered string) {
 	switch d.Trigger {
 	case TriggerNodeDown:
 		return named("Node unreachable", node, "is reporting again")
+	case TriggerNodeEnrolled:
+		return named("New server joined", node, "")
 	case TriggerDiskPct:
 		if subject != "" && node != "" {
 			subject += " on " + node
@@ -314,7 +337,7 @@ func atlasLink(publicURL string, d Delivery) string {
 	}
 	path := "/"
 	switch d.Trigger {
-	case TriggerNodeDown, TriggerRAMPct:
+	case TriggerNodeDown, TriggerRAMPct, TriggerNodeEnrolled:
 		path = "/nodes"
 	case TriggerDiskPct:
 		path = "/disks"
@@ -324,7 +347,7 @@ func atlasLink(publicURL string, d Delivery) string {
 		path = "/services"
 	case TriggerWebsiteDown, TriggerWebsiteCertExpiry:
 		path = "/websites"
-		if d.MonitorID != "" {
+		if d.MonitorID != "" && d.Synthetic == SyntheticNone {
 			path += "?monitor=" + url.QueryEscape(d.MonitorID)
 		}
 	case TriggerDatabaseDown:
@@ -343,6 +366,9 @@ func cardTitleColor(d Delivery) string {
 		return "Good"
 	case KindTest, KindFlapping:
 		return ""
+	}
+	if d.Trigger == TriggerNodeEnrolled {
+		return "Accent"
 	}
 	switch d.Severity {
 	case SeverityCritical:
