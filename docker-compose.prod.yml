@@ -191,6 +191,7 @@ services:
     secrets:
       - atlas_db_password
       - atlas_notifications_key
+      - atlas_secretshare_key
     environment:
       # The values that must point at *this* stack rather than being
       # free-form settings: the file paths Compose actually mounts the
@@ -201,6 +202,11 @@ services:
       # postgres never mounts it. Missing or empty disables notifications
       # (channel endpoints answer 503); it is never generated here.
       ATLAS_NOTIFICATIONS_ENCRYPTION_KEY_FILE: /run/secrets/atlas_notifications_key
+      # Encrypts shared secrets (the Secrets page) at rest. atlas-server
+      # only; a key of its own, never the notifications key. Missing or
+      # empty disables secret sharing (its endpoints answer 503); it is
+      # never generated here.
+      ATLAS_SECRETSHARE_ENCRYPTION_KEY_FILE: /run/secrets/atlas_secretshare_key
     networks:
       - atlas-internal
     # Not published: atlas-ui is the public entry point and reaches this
@@ -322,3 +328,9 @@ secrets:
   # Changing it makes every stored channel secret undecryptable.
   atlas_notifications_key:
     file: ${ATLAS_NOTIFICATIONS_KEY_FILE:-./secrets/atlas_notifications_key.txt}
+  # 32 random bytes, base64. Created once and kept as the production
+  # Environment secret SECRETSHARE_ENCRYPTION_KEY; the deploy job writes
+  # that same value here every deploy and never generates a new one.
+  # Changing it makes every unopened secret unreadable until it expires.
+  atlas_secretshare_key:
+    file: ${ATLAS_SECRETSHARE_KEY_FILE:-./secrets/atlas_secretshare_key.txt}

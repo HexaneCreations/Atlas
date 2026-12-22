@@ -188,7 +188,25 @@ func (s secretServer) send(t *testing.T, content []byte, query string, header ma
 	if query == "" {
 		query = "recipient_user_id=" + recipientID + "&kind=file&ttl_hours=24"
 	}
-	return s.request(t, http.MethodPost, "/secrets?"+query, content, header)
+	return s.request(t, http.MethodPost, "/secrets", content, uploadHeaders(query, header))
+}
+
+// uploadHeaders turns "recipient_user_id=..&kind=..&ttl_hours=.." into the
+// upload's headers, keeping any already in header.
+func uploadHeaders(query string, header map[string]string) map[string]string {
+	if header == nil {
+		header = map[string]string{}
+	}
+	names := map[string]string{
+		"recipient_user_id": "X-Atlas-Secret-Recipient", "kind": "X-Atlas-Secret-Kind", "ttl_hours": "X-Atlas-Secret-TTL-Hours",
+	}
+	for _, pair := range strings.Split(query, "&") {
+		k, v, _ := strings.Cut(pair, "=")
+		if _, set := header[names[k]]; !set && names[k] != "" {
+			header[names[k]] = v
+		}
+	}
+	return header
 }
 
 func decodeSecret(t *testing.T, resp *http.Response) map[string]any {
@@ -383,10 +401,11 @@ func TestSecretUploadOverTheLimitIs413(t *testing.T) {
 		t.Fatalf("over the body cap: %d", resp.StatusCode)
 	}
 	// Chunked, so no Content-Length tells the handler in advance.
-	req, _ := http.NewRequest(http.MethodPost, s.base+"/secrets?recipient_user_id="+recipientID+"&kind=file",
-		io.MultiReader(bytes.NewReader(big)))
+	req, _ := http.NewRequest(http.MethodPost, s.base+"/secrets", io.MultiReader(bytes.NewReader(big)))
 	req.ContentLength = -1
 	req.Header.Set("X-Atlas-Request", "1")
+	req.Header.Set("X-Atlas-Secret-Recipient", recipientID)
+	req.Header.Set("X-Atlas-Secret-Kind", "file")
 	chunked, err := s.client.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -554,5 +573,67 @@ func TestSecretListsAndRevoke(t *testing.T) {
 	_ = json.NewDecoder(s.request(t, http.MethodGet, "/secrets/history", nil, nil).Body).Decode(&hist)
 	if len(hist.History) != 1 {
 		t.Fatalf("history = %v", hist)
+	}
+}
+
+// The upload's details travel in headers; a query string is refused, so
+// nothing about a secret lands in an access log by mistake.
+func TestSecretSendRefusesDetailsInTheURL(t *testing.T) {
+	t.Parallel()
+	s := newSecretServer(t, roleAuthorizer{role: user.RoleViewer}, newMemSecretStore(), 1<<20)
+	resp := s.request(t, http.MethodPost, "/secrets?recipient_user_id="+recipientID+"&kind=file", []byte("x"), nil)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("query string: %d", resp.StatusCode)
+	}
+	if len(s.store.pending) != 0 {
+		t.Error("stored a secret sent with a query string")
+	}
+}
+
+// denyPageFor refuses one page to one user only.
+type denyPageFor struct {
+	denyPages
+	userID string
+	err    error
+}
+
+func (d denyPageFor) Require(ctx context.Context, userID string, page pageauthz.Page, nodeID string) error {
+	if userID != d.userID {
+		return nil
+	}
+	if d.err != nil {
+		return d.err
+	}
+	return d.denyPages.Require(ctx, userID, page, nodeID)
+}
+
+// A recipient who cannot open the Secrets page is neither offered nor
+// accepted; a failing page check is not read as a refusal.
+func TestSecretRecipientNeedsTheSecretsPage(t *testing.T) {
+	t.Parallel()
+	s := newSecretServer(t, roleAuthorizer{role: user.RoleViewer}, newMemSecretStore(), 1<<20,
+		func(d *api.Deps) {
+			d.PageAuthz = denyPageFor{denyPages: denyPages{page: pageauthz.PageSecrets}, userID: recipientID}
+		})
+
+	resp := s.send(t, []byte("x"), "", nil)
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(errorCode(t, resp), "cannot receive") {
+		t.Fatalf("send to a recipient without the page: %d", resp.StatusCode)
+	}
+	if len(s.store.pending) != 0 {
+		t.Error("stored a secret for a recipient without the page")
+	}
+	var list struct{ Recipients []map[string]any }
+	_ = json.NewDecoder(s.request(t, http.MethodGet, "/secrets/recipients", nil, nil).Body).Decode(&list)
+	if len(list.Recipients) != 0 {
+		t.Errorf("recipients offered a user without the page: %v", list.Recipients)
+	}
+
+	down := newSecretServer(t, roleAuthorizer{role: user.RoleViewer}, newMemSecretStore(), 1<<20,
+		func(d *api.Deps) {
+			d.PageAuthz = denyPageFor{userID: recipientID, err: errs.New(errs.CodeUnavailable, "database down")}
+		})
+	if resp := down.send(t, []byte("x"), "", nil); resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("page check failing: %d, want 503", resp.StatusCode)
 	}
 }

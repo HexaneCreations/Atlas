@@ -27,8 +27,15 @@ const (
 	// needs a CORS preflight Atlas never grants for it.
 	SecretRequestHeader = "X-Atlas-Request"
 	// SecretNameHeader carries the file or folder name, percent-encoded
-	// UTF-8. A header, not the URL, so the name never reaches an access log.
+	// UTF-8. The upload's parameters travel in headers, not the URL, so
+	// none of them reaches an access log.
 	SecretNameHeader = "X-Atlas-Secret-Name"
+	// SecretRecipientHeader is the recipient's user id.
+	SecretRecipientHeader = "X-Atlas-Secret-Recipient"
+	// SecretKindHeader is "file" or "archive".
+	SecretKindHeader = "X-Atlas-Secret-Kind"
+	// SecretTTLHeader is the lifetime in hours: 1, 24, 72 or 168.
+	SecretTTLHeader = "X-Atlas-Secret-TTL-Hours"
 )
 
 // SecretUploadPath is the one route with a body cap above the server's.
@@ -135,6 +142,13 @@ func (h *Handler) ListSecretRecipients(w http.ResponseWriter, r *http.Request) e
 	}
 	out := make([]SecretRecipientResponse, 0, len(list))
 	for _, rc := range list {
+		err := h.recipientCanOpen(r, rc.UserID)
+		if errs.Is(err, secretshare.ErrNoRecipient) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
 		out = append(out, SecretRecipientResponse{UserID: rc.UserID, Username: rc.Username})
 	}
 	httpx.JSON(w, r, http.StatusOK, map[string]any{"recipients": out})
@@ -249,8 +263,10 @@ func (h *Handler) ListSecretHistory(w http.ResponseWriter, r *http.Request) erro
 }
 
 // SendSecret stores a secret. The body is the raw bytes (one file, or a
-// stored zip); recipient_user_id, kind and ttl_hours are query parameters
-// and the name is in [SecretNameHeader].
+// stored zip); the recipient, kind, lifetime and name are headers
+// ([SecretRecipientHeader], [SecretKindHeader], [SecretTTLHeader],
+// [SecretNameHeader]). The recipient must hold secrets.share fleet-wide
+// (checked by the store) and access to the Secrets page (checked here).
 func (h *Handler) SendSecret(w http.ResponseWriter, r *http.Request) error {
 	const op = "v1.Handler.SendSecret"
 	svc, err := h.secrets(op)
@@ -262,14 +278,17 @@ func (h *Handler) SendSecret(w http.ResponseWriter, r *http.Request) error {
 		return rateLimited(w, wait, op, "too many secrets sent; try again later")
 	}
 
-	q := r.URL.Query()
-	in := secretshare.SendInput{
-		SenderUserID: sender, RecipientUserID: q.Get("recipient_user_id"), Kind: secretshare.Kind(q.Get("kind")),
+	if len(r.URL.RawQuery) > 0 {
+		return errs.New(errs.CodeInvalidArgument, "send the secret's details as headers, not in the URL").WithOp(op)
 	}
-	if v := q.Get("ttl_hours"); v != "" {
+	in := secretshare.SendInput{
+		SenderUserID: sender, RecipientUserID: r.Header.Get(SecretRecipientHeader),
+		Kind: secretshare.Kind(r.Header.Get(SecretKindHeader)),
+	}
+	if v := r.Header.Get(SecretTTLHeader); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 || n > 168 {
-			return errs.New(errs.CodeInvalidArgument, "ttl_hours must be 1, 24, 72 or 168").WithOp(op)
+			return errs.New(errs.CodeInvalidArgument, "the lifetime must be 1, 24, 72 or 168 hours").WithOp(op)
 		}
 		in.TTL = time.Duration(n) * time.Hour
 	}
@@ -279,6 +298,9 @@ func (h *Handler) SendSecret(w http.ResponseWriter, r *http.Request) error {
 			return errs.New(errs.CodeInvalidArgument, "the file name is not valid").WithOp(op)
 		}
 		in.Name = name
+	}
+	if err := h.recipientCanOpen(r, in.RecipientUserID); err != nil {
+		return err
 	}
 	if r.ContentLength > SecretUploadLimit(svc.MaxBytes()) {
 		return secretshare.ErrTooLarge(svc.MaxBytes())
@@ -310,6 +332,24 @@ func (h *Handler) SendSecret(w http.ResponseWriter, r *http.Request) error {
 		slog.Time("expires_at", s.ExpiresAt))
 	httpx.JSON(w, r, http.StatusCreated, presentSecret(s))
 	return nil
+}
+
+// recipientCanOpen refuses a recipient without access to the Secrets page:
+// they could never open what they are sent. Unknown users are left to the
+// store, which gives the same answer.
+func (h *Handler) recipientCanOpen(r *http.Request, recipientID string) error {
+	if h.deps.PageAuthz == nil || recipientID == "" {
+		return nil
+	}
+	err := h.deps.PageAuthz.Require(r.Context(), recipientID, pageauthz.PageSecrets, "")
+	switch {
+	case err == nil:
+		return nil
+	case errs.HasCode(err, errs.CodePermissionDenied):
+		return secretshare.ErrNoRecipient
+	default:
+		return err
+	}
 }
 
 // RevealSecret returns a secret's bytes as a download and deletes it. Any

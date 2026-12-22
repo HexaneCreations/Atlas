@@ -142,7 +142,7 @@ open it once. Disabled until a key is set.
 | Key | Environment variable | Default | Notes |
 | --- | --- | --- | --- |
 | *(not in YAML)* | `ATLAS_SECRETSHARE_ENCRYPTION_KEY` / `..._ENCRYPTION_KEY_FILE` | *(empty)* | 32 random bytes, standard base64 (`openssl rand -base64 32`). Must differ from the notifications key. Empty disables secret sharing: the endpoints answer `503` and nothing is stored. |
-| `max_bytes` | `ATLAS_SECRETSHARE_MAX_BYTES` | `5242880` | 5 MiB: the total size of one secret, all files together. 1 KiB to 50 MiB. Raising it above about 5.5 MiB also requires raising the fixed `client_max_body_size` on the upload location in `web/nginx.conf`. |
+| `max_bytes` | `ATLAS_SECRETSHARE_MAX_BYTES` | `5242880` | 5 MiB: the total size of one secret, all files together. 1 KiB to 50 MiB. Raising it above about 5.5 MiB also requires raising the fixed `client_max_body_size 6m` on the `location = /api/v1/secrets` upload location in `web/nginx.conf`; every other `/api/` location stays at `1m`. |
 
 **The encryption is server-side.** Secrets are encrypted at rest with this
 key, but an Atlas administrator with access to the database and the key could

@@ -589,6 +589,41 @@ jobs:
             "$PROD_SERVER_USER@$PROD_SERVER_HOST" \
             'umask 077 && cat > /root/atlas/secrets/atlas_notifications_key.txt.new && mv -f /root/atlas/secrets/atlas_notifications_key.txt.new /root/atlas/secrets/atlas_notifications_key.txt'
 
+      # The secret-share encryption key, handled exactly like the
+      # notifications key above: created ONCE (openssl rand -base64 32) and
+      # stored as the production Environment secret
+      # SECRETSHARE_ENCRYPTION_KEY, a different value from the notifications
+      # key. This job only ever copies it to the server over SSH stdin; it
+      # never generates or prints one. Fails the deploy when the secret is
+      # missing or is not 32 bytes of base64.
+      - name: Upload the secret-share encryption key
+        env:
+          SECRETSHARE_ENCRYPTION_KEY: ${{ secrets.SECRETSHARE_ENCRYPTION_KEY }}
+          PROD_SERVER_HOST: ${{ secrets.PROD_SERVER_HOST }}
+          PROD_SERVER_USER: ${{ secrets.PROD_SERVER_USER }}
+          PROD_SSH_PRIVATE_KEY: ${{ secrets.PROD_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [ -z "${SECRETSHARE_ENCRYPTION_KEY:-}" ]; then
+            echo "::error::the SECRETSHARE_ENCRYPTION_KEY production secret is not set (create it once with: openssl rand -base64 32)"
+            exit 1
+          fi
+          key_bytes=$(printf '%s' "$SECRETSHARE_ENCRYPTION_KEY" | base64 -d 2>/dev/null | wc -c) || key_bytes=0
+          if [ "$key_bytes" -ne 32 ]; then
+            echo "::error::the SECRETSHARE_ENCRYPTION_KEY production secret must be 32 bytes, base64-encoded"
+            exit 1
+          fi
+          ssh_dir="$RUNNER_TEMP/secretshare-key-ssh"
+          mkdir -p "$ssh_dir"
+          trap 'rm -rf "$ssh_dir"' EXIT
+          printf '%s\n' "$PROD_SSH_PRIVATE_KEY" > "$ssh_dir/id"
+          printf '%s' "$SECRETSHARE_ENCRYPTION_KEY" | ssh -i "$ssh_dir/id" \
+            -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+            -o UserKnownHostsFile="$ssh_dir/known_hosts" \
+            "$PROD_SERVER_USER@$PROD_SERVER_HOST" \
+            'umask 077 && cat > /root/atlas/secrets/atlas_secretshare_key.txt.new && mv -f /root/atlas/secrets/atlas_secretshare_key.txt.new /root/atlas/secrets/atlas_secretshare_key.txt'
+
       - name: Configure and deploy
         uses: appleboy/ssh-action@v1.0.3
         with:
@@ -669,6 +704,15 @@ jobs:
             fi
             unset KEY_BYTES
 
+            # The secret-share key, the same check: written by its own
+            # upload step, read on stdin, never printed.
+            KEY_BYTES=$(base64 -d < secrets/atlas_secretshare_key.txt 2>/dev/null | wc -c) || KEY_BYTES=0
+            if [ "$KEY_BYTES" -ne 32 ]; then
+              echo "secrets/atlas_secretshare_key.txt is missing or is not 32 bytes, base64-encoded" >&2
+              exit 1
+            fi
+            unset KEY_BYTES
+
             # github.repository_owner, not a hardcoded name — GHCR accepts
             # any username paired with a valid token, so this only needs to
             # be a correct identity, not match the (lowercase-only) image
@@ -741,6 +785,15 @@ jobs:
             ACTUAL_OWNER=$(stat -c '%u:%g:%a' secrets/atlas_notifications_key.txt)
             if [ "$ACTUAL_OWNER" != "$ATLAS_UID:$ATLAS_GID:400" ]; then
               echo "secrets/atlas_notifications_key.txt is $ACTUAL_OWNER, expected $ATLAS_UID:$ATLAS_GID:400" >&2
+              exit 1
+            fi
+
+            # Only atlas-server mounts the secret-share key, likewise.
+            chown "$ATLAS_UID:$ATLAS_GID" secrets/atlas_secretshare_key.txt
+            chmod 0400 secrets/atlas_secretshare_key.txt
+            ACTUAL_OWNER=$(stat -c '%u:%g:%a' secrets/atlas_secretshare_key.txt)
+            if [ "$ACTUAL_OWNER" != "$ATLAS_UID:$ATLAS_GID:400" ]; then
+              echo "secrets/atlas_secretshare_key.txt is $ACTUAL_OWNER, expected $ATLAS_UID:$ATLAS_GID:400" >&2
               exit 1
             fi
 

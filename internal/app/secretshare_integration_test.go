@@ -4,19 +4,22 @@ package app_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/hexane/atlas/internal/platform/config"
 	"github.com/hexane/atlas/internal/platform/log"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const testSecretShareKey = "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8="
 
-func secretRequest(t *testing.T, client *http.Client, method, url string, body []byte, name string) *http.Response {
+func secretRequest(t *testing.T, client *http.Client, method, url string, body []byte, name string, header ...string) *http.Response {
 	t.Helper()
 	req, err := http.NewRequest(method, url, bytes.NewReader(body))
 	if err != nil {
@@ -25,6 +28,9 @@ func secretRequest(t *testing.T, client *http.Client, method, url string, body [
 	req.Header.Set("X-Atlas-Request", "1")
 	if name != "" {
 		req.Header.Set("X-Atlas-Secret-Name", name)
+	}
+	for i := 0; i+1 < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -61,8 +67,8 @@ func TestSecretShareEndToEnd(t *testing.T) {
 	}
 
 	const content = "API_TOKEN=fake-integration-value\n"
-	resp := secretRequest(t, alice, http.MethodPost,
-		base+"/api/v1/secrets?recipient_user_id="+bobID+"&kind=file&ttl_hours=1", []byte(content), ".env")
+	resp := secretRequest(t, alice, http.MethodPost, base+"/api/v1/secrets", []byte(content), ".env",
+		"X-Atlas-Secret-Recipient", bobID, "X-Atlas-Secret-Kind", "file", "X-Atlas-Secret-TTL-Hours", "1")
 	if resp.StatusCode != http.StatusCreated {
 		b, _ := io.ReadAll(resp.Body)
 		t.Fatalf("send: %d %s", resp.StatusCode, b)
@@ -102,12 +108,13 @@ func TestSecretShareLimitsThroughTheServer(t *testing.T) {
 	base := bootServerWith(t, func(c *config.Config) { c.SecretShare.EncryptionKey = testSecretShareKey }, log.Discard())
 	alice := authenticatedTestClient(t, base, "viewer")
 	bob := authenticatedTestClient(t, base, "viewer")
-	url := base + "/api/v1/secrets?recipient_user_id=" + currentUserID(t, bob, base) + "&kind=file"
+	url := base + "/api/v1/secrets"
+	to := []string{"X-Atlas-Secret-Recipient", currentUserID(t, bob, base), "X-Atlas-Secret-Kind", "file"}
 
-	if resp := secretRequest(t, alice, http.MethodPost, url, bytes.Repeat([]byte("x"), 5<<20+1), "big.bin"); resp.StatusCode != http.StatusRequestEntityTooLarge {
+	if resp := secretRequest(t, alice, http.MethodPost, url, bytes.Repeat([]byte("x"), 5<<20+1), "big.bin", to...); resp.StatusCode != http.StatusRequestEntityTooLarge {
 		t.Fatalf("over 5 MiB: %d", resp.StatusCode)
 	}
-	if resp := secretRequest(t, alice, http.MethodPost, url, bytes.Repeat([]byte("x"), 5<<20), "big.bin"); resp.StatusCode != http.StatusCreated {
+	if resp := secretRequest(t, alice, http.MethodPost, url, bytes.Repeat([]byte("x"), 5<<20), "big.bin", to...); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("exactly 5 MiB: %d", resp.StatusCode)
 	}
 	resp, err := alice.Post(url, "application/octet-stream", strings.NewReader("x"))
@@ -117,6 +124,35 @@ func TestSecretShareLimitsThroughTheServer(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("without X-Atlas-Request: %d", resp.StatusCode)
+	}
+}
+
+// A user holding secrets.share but no access to the Secrets page cannot be
+// sent a secret, and is not offered as a recipient.
+func TestSecretShareRecipientWithoutThePage(t *testing.T) {
+	base := bootServerWith(t, func(c *config.Config) { c.SecretShare.EncryptionKey = testSecretShareKey }, log.Discard())
+	alice := authenticatedTestClient(t, base, "viewer")
+	carol := authenticatedTestClient(t, base, "viewer")
+	carolID := currentUserID(t, carol, base)
+
+	pool, err := pgxpool.New(context.Background(), os.Getenv(testDatabaseURLEnv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(context.Background(),
+		`DELETE FROM user_page_access WHERE user_id = $1 AND page_key = 'secrets'`, carolID); err != nil {
+		t.Fatal(err)
+	}
+
+	_, rec := getJSON(t, alice, base+"/api/v1/secrets/recipients")
+	if strings.Contains(mustJSON(t, rec), carolID) {
+		t.Error("a user without the Secrets page was offered as a recipient")
+	}
+	resp := secretRequest(t, alice, http.MethodPost, base+"/api/v1/secrets", []byte("x"), "a.txt",
+		"X-Atlas-Secret-Recipient", carolID, "X-Atlas-Secret-Kind", "file")
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("send to a user without the page: %d", resp.StatusCode)
 	}
 }
 

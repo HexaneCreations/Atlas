@@ -187,11 +187,11 @@ database and the key could read secrets that have not been revealed yet.
 | Route | Purpose |
 | --- | --- |
 | `GET /api/v1/secrets/config` | `enabled`, `max_bytes`, `max_entries`, `max_depth`, `max_path_bytes`, `ttl_hours`, `default_ttl_hours`. `200` even when not configured. |
-| `GET /api/v1/secrets/recipients` | Enabled users, other than the caller, who hold `secrets.share` fleet-wide. |
+| `GET /api/v1/secrets/recipients` | Enabled users, other than the caller, who hold `secrets.share` fleet-wide and have access to the `secrets` page. |
 | `GET /api/v1/secrets/inbox` | Pending secrets sent to the caller. Metadata only. |
 | `GET /api/v1/secrets/sent` | Pending secrets the caller sent. |
 | `GET /api/v1/secrets/history?limit=` | Created, revealed, revoked and expired events for the caller's secrets (1–500, default 100), kept 180 days. No names. |
-| `POST /api/v1/secrets?recipient_user_id=&kind=file\|archive&ttl_hours=1\|24\|72\|168` | Body is the raw bytes: one file, or a stored (uncompressed) zip for several files or a folder. The name goes in `X-Atlas-Secret-Name`, percent-encoded UTF-8. `201` with the metadata; `413 payload_too_large` over `max_bytes`; `400` for an archive the server refuses. The server reads the zip's directory to check limits and never extracts it. |
+| `POST /api/v1/secrets` | Body is the raw bytes: one file, or a stored (uncompressed) zip for several files or a folder. Details travel in headers, never the URL (a query string is refused): `X-Atlas-Secret-Recipient` (user id), `X-Atlas-Secret-Kind` (`file` or `archive`), `X-Atlas-Secret-TTL-Hours` (`1`, `24`, `72` or `168`; default 24) and `X-Atlas-Secret-Name` (percent-encoded UTF-8). The recipient must hold `secrets.share` fleet-wide and have access to the `secrets` page. `201` with the metadata; `413 payload_too_large` over `max_bytes`; `400` for an archive the server refuses. The server reads the zip's directory to check limits and never extracts it. |
 | `POST /api/v1/secrets/{id}/reveal` | The bytes, as `application/octet-stream` with `Content-Disposition: attachment`, and the secret is deleted. |
 | `DELETE /api/v1/secrets/{id}` | The sender revokes a pending secret. `204`. |
 
