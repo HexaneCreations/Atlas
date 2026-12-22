@@ -22,6 +22,7 @@ import (
 	corehealthscore "github.com/hexane/atlas/internal/core/healthscore"
 	coreinventory "github.com/hexane/atlas/internal/core/inventory"
 	corenotification "github.com/hexane/atlas/internal/core/notification"
+	coresecretshare "github.com/hexane/atlas/internal/core/secretshare"
 	coreslo "github.com/hexane/atlas/internal/core/slo"
 	"github.com/hexane/atlas/internal/platform/config"
 	"github.com/hexane/atlas/internal/platform/eventbus"
@@ -102,6 +103,12 @@ type Deps struct {
 	InstallCodes   corefleet.InstallCodeStore
 	InstallTargets v1.InstallTargetSource
 	RedeemLimiter  v1.RedeemLimiter
+
+	// Secrets backs the Secrets page; see v1.Deps.Secrets.
+	Secrets           *coresecretshare.Service
+	SecretSendLimiter *coresecretshare.UserLimiter
+	SecretOpenLimiter *coresecretshare.UserLimiter
+	SecretGate        *coresecretshare.Gate
 	// Logger is used only to build the authentication middleware; nil is
 	// valid and falls back to slog's default handler.
 	Logger *slog.Logger
@@ -154,17 +161,21 @@ func New(deps Deps) http.Handler {
 		Databases:                  deps.Databases,
 		DatabaseTester:             deps.DatabaseTester,
 
-		Users:          deps.Users,
-		Sessions:       deps.Sessions,
-		Authz:          deps.Authz,
-		UserAdmin:      deps.UserAdmin,
-		PageAuthz:      deps.PageAuthz,
-		PageAdmin:      deps.PageAdmin,
-		LoginLimiter:   deps.LoginLimiter,
-		InstallCodes:   deps.InstallCodes,
-		InstallTargets: deps.InstallTargets,
-		RedeemLimiter:  deps.RedeemLimiter,
-		SessionSecure:  deps.Config.Environment.IsProduction(),
+		Users:             deps.Users,
+		Sessions:          deps.Sessions,
+		Authz:             deps.Authz,
+		UserAdmin:         deps.UserAdmin,
+		PageAuthz:         deps.PageAuthz,
+		PageAdmin:         deps.PageAdmin,
+		LoginLimiter:      deps.LoginLimiter,
+		InstallCodes:      deps.InstallCodes,
+		InstallTargets:    deps.InstallTargets,
+		RedeemLimiter:     deps.RedeemLimiter,
+		Secrets:           deps.Secrets,
+		SecretSendLimiter: deps.SecretSendLimiter,
+		SecretOpenLimiter: deps.SecretOpenLimiter,
+		SecretGate:        deps.SecretGate,
+		SessionSecure:     deps.Config.Environment.IsProduction(),
 	}).Mount(mux)
 
 	requestTimeout := deps.Config.Server.WriteTimeout - time.Second
@@ -188,7 +199,13 @@ func New(deps Deps) http.Handler {
 	// own 404 and 405 responses and rewrites them into the standard envelope.
 	// It must be inside the base chain, so those rewritten responses still get
 	// a request id, security headers, and an access-log line.
-	base := httpx.BaseMiddleware(deps.Config.Server, requestTimeout, authenticate)(
+	// The secret upload is the one route allowed a body above
+	// server.max_request_bytes, and only up to the secret size limit.
+	uploadLimit := httpx.RouteBodyLimit{
+		Method: http.MethodPost, Path: v1.SecretUploadPath,
+		Limit: v1.SecretUploadLimit(deps.Config.SecretShare.MaxBytes),
+	}
+	base := httpx.BaseMiddleware(deps.Config.Server, requestTimeout, authenticate, uploadLimit)(
 		httpx.JSONErrorFallback()(mux),
 	)
 	stream := httpx.StreamMiddleware(deps.Config.Server, authenticate)(mux)

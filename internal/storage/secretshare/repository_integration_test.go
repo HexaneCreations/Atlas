@@ -95,6 +95,10 @@ func seedUser(t *testing.T, pool *pgxpool.Pool, name string) string {
 		`INSERT INTO users (id, username, password_hash) VALUES ($1, $2, 'x')`, uid, name); err != nil {
 		t.Fatalf("seed user: %v", err)
 	}
+	if _, err := pool.Exec(context.Background(),
+		`INSERT INTO user_node_roles (id, user_id, node_id, role_name) VALUES ($1, $2, NULL, 'viewer')`, id.New(), uid); err != nil {
+		t.Fatalf("seed grant: %v", err)
+	}
 	return uid
 }
 
@@ -404,6 +408,30 @@ func TestRecipientMustExistAndBeEnabled(t *testing.T) {
 	in.RecipientUserID = h.bob
 	if _, err := h.svc.Send(ctx, in); !errs.Is(err, coresecretshare.ErrNoRecipient) {
 		t.Fatalf("disabled recipient: %v", err)
+	}
+
+	// A user whose only grant is node-scoped is not a recipient.
+	eve := id.New()
+	if _, err := h.pool.Exec(ctx, `INSERT INTO users (id, username, password_hash) VALUES ($1, 'eve', 'x')`, eve); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.pool.Exec(ctx, `INSERT INTO user_node_roles (id, user_id, node_id, role_name) VALUES ($1, $2, 'node-1', 'admin')`, id.New(), eve); err != nil {
+		t.Fatal(err)
+	}
+	in.RecipientUserID = eve
+	if _, err := h.svc.Send(ctx, in); !errs.Is(err, coresecretshare.ErrNoRecipient) {
+		t.Fatalf("node-scoped recipient: %v", err)
+	}
+	got, err := h.svc.Recipients(ctx, h.alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, r := range got {
+		names = append(names, r.Username)
+	}
+	if strings.Join(names, ",") != "charlie" {
+		t.Errorf("Recipients(alice) = %v, want [charlie] (bob disabled, eve node-scoped, alice self)", names)
 	}
 }
 

@@ -13,6 +13,7 @@ package v1
 
 import (
 	"context"
+	"github.com/hexane/atlas/internal/core/secretshare"
 	"net/http"
 	"strings"
 	"time"
@@ -194,6 +195,16 @@ type Deps struct {
 	InstallCodes   fleet.InstallCodeStore
 	InstallTargets InstallTargetSource
 	RedeemLimiter  RedeemLimiter
+
+	// Secrets backs the Secrets page. Nil, or a service built without a
+	// store (no encryption key), makes every secret endpoint but
+	// GET /secrets/config answer 503.
+	Secrets *secretshare.Service
+	// SecretSendLimiter, SecretOpenLimiter and SecretGate bound the secret
+	// endpoints; nil builds the defaults from internal/core/secretshare.
+	SecretSendLimiter *secretshare.UserLimiter
+	SecretOpenLimiter *secretshare.UserLimiter
+	SecretGate        *secretshare.Gate
 }
 
 // SLOStore is the SLO definition store the API reads and writes. Satisfied
@@ -344,6 +355,15 @@ func NewHandler(deps Deps) *Handler {
 	}
 	if deps.DatabaseImportLimiter == nil {
 		deps.DatabaseImportLimiter = notification.NewTestLimiter(time.Now)
+	}
+	if deps.SecretSendLimiter == nil {
+		deps.SecretSendLimiter = secretshare.NewUserLimiter(secretshare.SendRate, secretshare.SendBurst, time.Now)
+	}
+	if deps.SecretOpenLimiter == nil {
+		deps.SecretOpenLimiter = secretshare.NewUserLimiter(secretshare.OpenRate, secretshare.OpenBurst, time.Now)
+	}
+	if deps.SecretGate == nil {
+		deps.SecretGate = secretshare.NewGate(secretshare.MaxConcurrent)
 	}
 	h := &Handler{deps: deps}
 	cfg := h.logRangeConfig()
@@ -502,6 +522,15 @@ func (h *Handler) Mount(mux Registrar) {
 	mux.Handle("GET "+Prefix+"/cron", httpx.Handler(h.ListCronJobs))
 	mux.Handle("GET "+Prefix+"/ports", httpx.Handler(h.ListPorts))
 	mux.Handle("GET "+Prefix+"/mounts", httpx.Handler(h.ListMounts))
+
+	mux.Handle("GET "+Prefix+"/secrets/config", h.secretRoute(h.SecretConfig))
+	mux.Handle("GET "+Prefix+"/secrets/recipients", h.secretRoute(h.ListSecretRecipients))
+	mux.Handle("GET "+Prefix+"/secrets/inbox", h.secretRoute(h.ListSecretInbox))
+	mux.Handle("GET "+Prefix+"/secrets/sent", h.secretRoute(h.ListSecretsSent))
+	mux.Handle("GET "+Prefix+"/secrets/history", h.secretRoute(h.ListSecretHistory))
+	mux.Handle("POST "+Prefix+"/secrets", h.secretRoute(h.SendSecret))
+	mux.Handle("POST "+Prefix+"/secrets/{shareID}/reveal", h.secretRoute(h.RevealSecret))
+	mux.Handle("DELETE "+Prefix+"/secrets/{shareID}", h.secretRoute(h.RevokeSecret))
 
 	mux.Handle("POST "+Prefix+"/fleet/install-commands", httpx.Handler(h.CreateInstallCommand))
 	mux.Handle("GET "+Prefix+"/fleet/install-commands", httpx.Handler(h.ListInstallCommands))

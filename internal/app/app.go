@@ -27,6 +27,7 @@ import (
 	corealert "github.com/hexane/atlas/internal/core/alert"
 	coreeventstore "github.com/hexane/atlas/internal/core/eventstore"
 	corefleet "github.com/hexane/atlas/internal/core/fleet"
+	coresecretshare "github.com/hexane/atlas/internal/core/secretshare"
 	coreuser "github.com/hexane/atlas/internal/core/user"
 	"github.com/hexane/atlas/internal/platform/build"
 	"github.com/hexane/atlas/internal/platform/config"
@@ -107,6 +108,22 @@ func New(cfg *config.Config, logger *slog.Logger) (*App, error) {
 			return nil, errs.New(errs.CodeInvalidArgument, "notifications.encryption_key is invalid").WithOp(op)
 		}
 		notificationStore = lazyNotificationStore{pool: pool, key: notificationKey}
+	}
+
+	// Secret sharing likewise runs only with its own key: without one the
+	// secret endpoints answer 503 and nothing is stored. Config validation
+	// has already checked the key and that it differs from the
+	// notifications key.
+	secretService := coresecretshare.NewService(nil, cfg.SecretShare.MaxBytes)
+	var secretSweep *secretSweeper
+	if raw := cfg.SecretShare.EncryptionKey.Reveal(); raw != "" {
+		secretKey, err := secretbox.ParseKey(raw)
+		if err != nil {
+			return nil, errs.New(errs.CodeInvalidArgument, "secretshare.encryption_key is invalid").WithOp(op)
+		}
+		store := lazySecretStore{pool: pool, key: secretKey}
+		secretService = coresecretshare.NewService(store, cfg.SecretShare.MaxBytes)
+		secretSweep = newSecretSweeper(secretService, store, logger)
 	}
 
 	incidentPipe := newIncidentPipeline(logger, pool)
@@ -193,6 +210,7 @@ func New(cfg *config.Config, logger *slog.Logger) (*App, error) {
 		InstallCodes:   lazyInstallCodeStore{pool: pool},
 		InstallTargets: installTargets{cfg: cfg, fleet: fleetPipe},
 		RedeemLimiter:  corefleet.NewRedeemLimiter(corefleet.RedeemPerIPPerMinute, corefleet.RedeemGlobalPerMinute),
+		Secrets:        secretService,
 		Logger:         logger,
 	})
 	server := httpx.NewServer(cfg.Server, handler, logger)
@@ -253,6 +271,9 @@ func New(cfg *config.Config, logger *slog.Logger) (*App, error) {
 		fleetPipe,
 		server,
 	)
+	if secretSweep != nil {
+		app.supervisor.Register(secretSweep)
+	}
 
 	return app, nil
 }

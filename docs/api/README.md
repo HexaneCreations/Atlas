@@ -61,6 +61,7 @@ endpoint:
 | `method_not_allowed` | 405 | The endpoint exists, but not for this method. |
 | `already_exists` | 409 | Would collide with an existing resource. |
 | `failed_precondition` | 412 | System state does not permit the operation. |
+| `payload_too_large` | 413 | The body, or what it carries, is over the limit. Only the secret upload returns it. |
 | `rate_limited` | 429 | Quota exceeded; back off. |
 | `internal` | 500 | Unexpected failure. The message is always generic. |
 | `not_implemented` | 501 | In the API surface but unsupported by this deployment. |
@@ -171,6 +172,34 @@ the observability strategy. Two fields deserve alerts:
 
 - **`event_bus.dropped`** rising means a subscriber cannot keep up.
 - **`database.empty_acquire_count`** rising means the pool is undersized.
+
+### Secrets — one-time files between two users
+
+Every route needs `secrets.share` (all four roles hold it) held fleet-wide and
+access to the `secrets` page. Every route refuses a `Sec-Fetch-Site` other than
+`same-origin`, and every non-GET route needs the header `X-Atlas-Request: 1`;
+both answer `403` otherwise. Without `ATLAS_SECRETSHARE_ENCRYPTION_KEY`
+every route except `GET /secrets/config` answers `503 unavailable`.
+
+The encryption is server-side: an Atlas administrator with access to the
+database and the key could read secrets that have not been revealed yet.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/v1/secrets/config` | `enabled`, `max_bytes`, `max_entries`, `max_depth`, `max_path_bytes`, `ttl_hours`, `default_ttl_hours`. `200` even when not configured. |
+| `GET /api/v1/secrets/recipients` | Enabled users, other than the caller, who hold `secrets.share` fleet-wide. |
+| `GET /api/v1/secrets/inbox` | Pending secrets sent to the caller. Metadata only. |
+| `GET /api/v1/secrets/sent` | Pending secrets the caller sent. |
+| `GET /api/v1/secrets/history?limit=` | Created, revealed, revoked and expired events for the caller's secrets (1–500, default 100), kept 180 days. No names. |
+| `POST /api/v1/secrets?recipient_user_id=&kind=file\|archive&ttl_hours=1\|24\|72\|168` | Body is the raw bytes: one file, or a stored (uncompressed) zip for several files or a folder. The name goes in `X-Atlas-Secret-Name`, percent-encoded UTF-8. `201` with the metadata; `413 payload_too_large` over `max_bytes`; `400` for an archive the server refuses. The server reads the zip's directory to check limits and never extracts it. |
+| `POST /api/v1/secrets/{id}/reveal` | The bytes, as `application/octet-stream` with `Content-Disposition: attachment`, and the secret is deleted. |
+| `DELETE /api/v1/secrets/{id}` | The sender revokes a pending secret. `204`. |
+
+Any secret the caller cannot open or revoke (unknown, someone else's, already
+revealed, revoked or expired) is the same `404 not_found`. Per user, sending is
+limited to 20 an hour (5 at once) and revealing or revoking to one every 2 s
+(10 at once); at most 4 uploads or reveals run at a time across all users.
+Over a limit is `429` with `Retry-After`.
 
 ## Client considerations
 

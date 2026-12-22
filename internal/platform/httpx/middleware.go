@@ -271,14 +271,30 @@ func CORS(allowedOrigins []string) Middleware {
 	}
 }
 
+// RouteBodyLimit replaces the body cap for one exact method and path. It is
+// the only way a route gets a larger body than the server-wide cap.
+type RouteBodyLimit struct {
+	Method string
+	Path   string
+	Limit  int64
+}
+
 // MaxBodyBytes caps how much of a request body a handler can read.
 //
 // Atlas is read-only and its request bodies are small, so a low cap costs
-// nothing and closes off trivial memory exhaustion.
-func MaxBodyBytes(limit int64) Middleware {
+// nothing and closes off trivial memory exhaustion. A route listed in
+// overrides, matched on exact method and path, gets its own cap instead.
+func MaxBodyBytes(limit int64, overrides ...RouteBodyLimit) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			r.Body = http.MaxBytesReader(w, r.Body, limit)
+			n := limit
+			for _, o := range overrides {
+				if r.Method == o.Method && r.URL.Path == o.Path {
+					n = o.Limit
+					break
+				}
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, n)
 			next.ServeHTTP(w, r)
 		})
 	}

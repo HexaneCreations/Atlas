@@ -177,7 +177,10 @@ var (
 // both this and [StreamMiddleware], per docs/adr/0011-deferred-rbac.md
 // sec 1: adding it to one chain and not the other is the failure mode that
 // decision exists to make impossible by construction.
-func BaseMiddleware(cfg config.Server, requestTimeout time.Duration, authenticate Middleware) Middleware {
+//
+// bodyLimits are the per-route exemptions from cfg.MaxRequestBytes; see
+// [MaxBodyBytes].
+func BaseMiddleware(cfg config.Server, requestTimeout time.Duration, authenticate Middleware, bodyLimits ...RouteBodyLimit) Middleware {
 	return Chain(
 		Recoverer(),
 		RequestID(),
@@ -185,7 +188,7 @@ func BaseMiddleware(cfg config.Server, requestTimeout time.Duration, authenticat
 		SecurityHeaders(),
 		CORS(cfg.AllowedOrigins),
 		authenticate,
-		MaxBodyBytes(cfg.MaxRequestBytes),
+		MaxBodyBytes(cfg.MaxRequestBytes, bodyLimits...),
 		Timeout(requestTimeout),
 	)
 }

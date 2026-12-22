@@ -11,16 +11,17 @@ import (
 )
 
 // rolePermissions mirrors the role_permissions seed (migrations 0012, 0013,
-// 0014, 0019, 0021, 0023). The real table is exercised by the integration tests in
+// 0014, 0019, 0021, 0023, 0028, 0029). The real table is exercised by the integration tests in
 // internal/storage/user and internal/app; this copy lets the handler tests
 // speak in roles.
 var rolePermissions = map[string][]user.Permission{
-	user.RoleViewer:   {user.PermissionNodeRead},
-	user.RoleOperator: {user.PermissionNodeRead, user.PermissionNodeLogsRead, user.PermissionFleetWrite},
+	user.RoleViewer:   {user.PermissionNodeRead, user.PermissionSecretsShare},
+	user.RoleOperator: {user.PermissionNodeRead, user.PermissionNodeLogsRead, user.PermissionFleetWrite, user.PermissionSecretsShare},
 	user.RoleAdmin: {user.PermissionNodeRead, user.PermissionNodeLogsRead, user.PermissionFleetWrite,
-		user.PermissionUserManage, user.PermissionFleetEnroll},
+		user.PermissionUserManage, user.PermissionFleetEnroll, user.PermissionSecretsShare},
 	user.RoleSuperadmin: {user.PermissionNodeRead, user.PermissionNodeLogsRead, user.PermissionFleetWrite,
-		user.PermissionUserManage, user.PermissionNotificationsManage, user.PermissionFleetEnroll, user.PermissionDatabasesManage},
+		user.PermissionUserManage, user.PermissionNotificationsManage, user.PermissionFleetEnroll, user.PermissionDatabasesManage,
+		user.PermissionSecretsShare},
 }
 
 // roleAuthorizer answers Require the way storage/user.Repository.HasPermission

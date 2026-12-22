@@ -16,6 +16,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// holdsSecretsShare is true when user u holds secrets.share fleet-wide.
+const holdsSecretsShare = `
+	SELECT 1 FROM user_node_roles unr
+	JOIN role_permissions rp ON rp.role_name = unr.role_name
+	WHERE unr.user_id = u.id AND unr.revoked_at IS NULL AND unr.node_id IS NULL
+	  AND rp.permission_key = 'secrets.share'`
+
+// recipientQuery matches user $1 if a secret may be sent to them.
+const recipientQuery = `SELECT 1 FROM users u WHERE u.id = $1 AND u.disabled_at IS NULL AND EXISTS (` + holdsSecretsShare + `)`
+
 // createLock serialises creates so the quota counts cannot race.
 const createLock = "secretshare.create"
 
@@ -69,8 +79,7 @@ func (r *Repository) Create(ctx context.Context, s coresecretshare.NewShare) (co
 	}
 
 	var recipientOK bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND disabled_at IS NULL)`,
-		s.RecipientUserID).Scan(&recipientOK); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (`+recipientQuery+`)`, s.RecipientUserID).Scan(&recipientOK); err != nil {
 		return coresecretshare.Share{}, unavailable(err)
 	}
 	if !recipientOK {
@@ -356,6 +365,32 @@ func (r *Repository) History(ctx context.Context, userID string, limit int) ([]c
 	}
 	if err := rows.Err(); err != nil {
 		return nil, errs.Wrap(err, errs.CodeUnavailable, "could not list secret history").WithOp(op)
+	}
+	return out, nil
+}
+
+// Recipients implements [coresecretshare.Store]: enabled users other than
+// userID holding secrets.share fleet-wide, the same check the API applies.
+func (r *Repository) Recipients(ctx context.Context, userID string) ([]coresecretshare.Recipient, error) {
+	const op = "secretshare.Repository.Recipients"
+	rows, err := r.pool.Query(ctx, `
+		SELECT u.id, u.username FROM users u
+		WHERE u.id <> $1 AND u.disabled_at IS NULL AND EXISTS (`+holdsSecretsShare+`)
+		ORDER BY lower(u.username)`, userID)
+	if err != nil {
+		return nil, errs.Wrap(err, errs.CodeUnavailable, "could not list recipients").WithOp(op)
+	}
+	defer rows.Close()
+	out := []coresecretshare.Recipient{}
+	for rows.Next() {
+		var rc coresecretshare.Recipient
+		if err := rows.Scan(&rc.UserID, &rc.Username); err != nil {
+			return nil, errs.Wrap(err, errs.CodeUnavailable, "could not read a recipient").WithOp(op)
+		}
+		out = append(out, rc)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, errs.Wrap(err, errs.CodeUnavailable, "could not list recipients").WithOp(op)
 	}
 	return out, nil
 }

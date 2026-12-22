@@ -160,4 +160,13 @@ type Store interface {
 	Sweep(ctx context.Context, now time.Time) (SweepResult, error)
 	// History lists userID's audit rows as sender or recipient, newest first.
 	History(ctx context.Context, userID string, limit int) ([]AuditEntry, error)
+	// Recipients lists the enabled users other than userID who hold
+	// secrets.share, by username.
+	Recipients(ctx context.Context, userID string) ([]Recipient, error)
+}
+
+// Recipient is a user a secret can be sent to.
+type Recipient struct {
+	UserID   string
+	Username string
 }

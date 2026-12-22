@@ -132,6 +132,25 @@ func (s *Service) Revoke(ctx context.Context, shareID, userID string) error {
 	return s.store.Revoke(ctx, shareID, userID, s.now().UTC())
 }
 
+// History lists userID's audit rows, newest first.
+func (s *Service) History(ctx context.Context, userID string, limit int) ([]AuditEntry, error) {
+	if s.store == nil {
+		return nil, ErrDisabled
+	}
+	return s.store.History(ctx, userID, limit)
+}
+
+// Recipients lists who userID can send a secret to.
+func (s *Service) Recipients(ctx context.Context, userID string) ([]Recipient, error) {
+	if s.store == nil {
+		return nil, ErrDisabled
+	}
+	return s.store.Recipients(ctx, userID)
+}
+
+// Enabled reports whether secret sharing is configured.
+func (s *Service) Enabled() bool { return s.store != nil }
+
 // Sweep deletes expired secrets and old audit rows.
 func (s *Service) Sweep(ctx context.Context) (SweepResult, error) {
 	if s.store == nil {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	stderrors "errors"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -625,5 +626,41 @@ func TestStopBeforeStartIsSafe(t *testing.T) {
 	srv := httpx.NewServer(config.Default().Server, http.NewServeMux(), nil)
 	if err := srv.Stop(context.Background()); err != nil {
 		t.Errorf("Stop() before Start error = %v", err)
+	}
+}
+
+// Only the exact method and path named get the larger cap.
+func TestMaxBodyBytesRouteOverride(t *testing.T) {
+	t.Parallel()
+	read := httpx.Handler(func(w http.ResponseWriter, r *http.Request) error {
+		if _, err := io.ReadAll(r.Body); err != nil {
+			var tooBig *http.MaxBytesError
+			if stderrors.As(err, &tooBig) {
+				w.WriteHeader(http.StatusRequestEntityTooLarge)
+				return nil
+			}
+			return err
+		}
+		w.WriteHeader(http.StatusOK)
+		return nil
+	})
+	h := httpx.MaxBodyBytes(10, httpx.RouteBodyLimit{Method: http.MethodPost, Path: "/upload", Limit: 100})(read)
+
+	for _, tc := range []struct {
+		method, path string
+		size, want   int
+	}{
+		{http.MethodPost, "/upload", 100, http.StatusOK},
+		{http.MethodPost, "/upload", 101, http.StatusRequestEntityTooLarge},
+		{http.MethodPost, "/other", 11, http.StatusRequestEntityTooLarge},
+		{http.MethodPut, "/upload", 11, http.StatusRequestEntityTooLarge},
+		{http.MethodPost, "/upload/x", 11, http.StatusRequestEntityTooLarge},
+		{http.MethodPost, "/other", 10, http.StatusOK},
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, strings.NewReader(strings.Repeat("x", tc.size))))
+		if rec.Code != tc.want {
+			t.Errorf("%s %s with %d bytes: status %d, want %d", tc.method, tc.path, tc.size, rec.Code, tc.want)
+		}
 	}
 }
