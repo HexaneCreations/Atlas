@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/hexane/atlas/internal/platform/config"
+	"github.com/hexane/atlas/internal/platform/id"
 	"github.com/hexane/atlas/internal/platform/log"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -218,6 +219,106 @@ func errorMessage(t *testing.T, resp *http.Response) string {
 		t.Fatal(err)
 	}
 	return body.Error.Code + ":" + body.Error.Message
+}
+
+// The grant's scope does not matter: a node-scoped operator shares like a
+// fleet-wide admin. A disabled user and a user whose grants are all revoked
+// can do nothing and cannot be sent to.
+func TestSecretShareAnyGrantScope(t *testing.T) {
+	base := bootServerWith(t, func(c *config.Config) { c.SecretShare.EncryptionKey = testSecretShareKey }, log.Discard())
+	admin := authenticatedTestClient(t, base, "admin")
+	oscar := authenticatedTestClient(t, base, "viewer")
+	dan := authenticatedTestClient(t, base, "viewer")
+	rita := authenticatedTestClient(t, base, "viewer")
+	adminID, oscarID := currentUserID(t, admin, base), currentUserID(t, oscar, base)
+	danID, ritaID := currentUserID(t, dan, base), currentUserID(t, rita, base)
+
+	pool, err := pgxpool.New(context.Background(), os.Getenv(testDatabaseURLEnv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	ctx := context.Background()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Oscar: no fleet-wide role, two node-scoped grants.
+	exec(`UPDATE user_node_roles SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, oscarID)
+	exec(`INSERT INTO user_node_roles (id, user_id, node_id, role_name, granted_by) VALUES
+		($1, $3, 'node-a-'||$3, 'operator', 'integration-test'), ($2, $3, 'node-b-'||$3, 'viewer', 'integration-test')`,
+		id.New(), id.New(), oscarID)
+	exec(`UPDATE user_node_roles SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, ritaID)
+	exec(`UPDATE users SET disabled_at = now() WHERE id = $1`, danID)
+
+	if _, me := getJSON(t, oscar, base+"/api/v1/auth/me"); me["can_share_secrets"] != true {
+		t.Errorf("node-scoped operator: can_share_secrets = %v", me["can_share_secrets"])
+	}
+	if _, me := getJSON(t, rita, base+"/api/v1/auth/me"); me["can_share_secrets"] != false {
+		t.Errorf("revoked user: can_share_secrets = %v", me["can_share_secrets"])
+	}
+	if code, _ := getJSON(t, dan, base+"/api/v1/auth/me"); code != http.StatusUnauthorized {
+		t.Errorf("disabled user: auth/me = %d, want 401", code)
+	}
+
+	_, rec := getJSON(t, admin, base+"/api/v1/secrets/recipients")
+	text := mustJSON(t, rec)
+	if strings.Count(text, oscarID) != 1 || strings.Contains(text, danID) || strings.Contains(text, ritaID) {
+		t.Fatalf("admin's recipients %s: want oscar once, not dan or rita", text)
+	}
+	if _, rec := getJSON(t, oscar, base+"/api/v1/secrets/recipients"); !strings.Contains(mustJSON(t, rec), adminID) {
+		t.Fatal("oscar's recipients miss the admin")
+	}
+
+	send := func(from *http.Client, to, content string) *http.Response {
+		t.Helper()
+		return secretRequest(t, from, http.MethodPost, base+"/api/v1/secrets", []byte(content), "creds.txt",
+			"X-Atlas-Secret-Recipient", to, "X-Atlas-Secret-Kind", "file")
+	}
+	const content = "DB_PASSWORD=fake-scope-value\n"
+	resp := send(admin, oscarID, content)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("admin to node-scoped operator: %d", resp.StatusCode)
+	}
+	var created map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&created)
+	shareID := created["id"].(string)
+	if code, inbox := getJSON(t, oscar, base+"/api/v1/secrets/inbox"); code != http.StatusOK || !strings.Contains(mustJSON(t, inbox), shareID) {
+		t.Fatalf("oscar's inbox = %d", code)
+	}
+	resp = secretRequest(t, oscar, http.MethodPost, base+"/api/v1/secrets/"+shareID+"/reveal", nil, "")
+	if body, _ := io.ReadAll(resp.Body); resp.StatusCode != http.StatusOK || string(body) != content {
+		t.Fatalf("oscar's reveal: %d", resp.StatusCode)
+	}
+	again := secretRequest(t, oscar, http.MethodPost, base+"/api/v1/secrets/"+shareID+"/reveal", nil, "")
+	unknown := secretRequest(t, oscar, http.MethodPost, base+"/api/v1/secrets/"+strings.Repeat("0", 32)+"/reveal", nil, "")
+	if again.StatusCode != http.StatusNotFound || errorMessage(t, again) != errorMessage(t, unknown) {
+		t.Fatalf("second reveal = %d, want the same 404 as an unknown id", again.StatusCode)
+	}
+	if code, hist := getJSON(t, admin, base+"/api/v1/secrets/history"); code != http.StatusOK || !strings.Contains(mustJSON(t, hist), `"revealed"`) {
+		t.Fatalf("history = %d", code)
+	}
+	if resp := send(oscar, adminID, "x"); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("node-scoped operator sending: %d", resp.StatusCode)
+	}
+
+	for name, to := range map[string]string{"disabled": danID, "revoked": ritaID} {
+		if resp := send(admin, to, "x"); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("send to the %s user = %d, want 400", name, resp.StatusCode)
+		}
+	}
+	if code, _ := getJSON(t, rita, base+"/api/v1/secrets/inbox"); code != http.StatusForbidden {
+		t.Errorf("revoked user's inbox = %d, want 403", code)
+	}
+	if code, _ := getJSON(t, dan, base+"/api/v1/secrets/inbox"); code != http.StatusUnauthorized {
+		t.Errorf("disabled user's inbox = %d, want 401", code)
+	}
+	// Other permissions keep their scope: user.manage is still refused.
+	if code, _ := getJSON(t, oscar, base+"/api/v1/users"); code != http.StatusForbidden {
+		t.Errorf("node-scoped operator on /users = %d, want 403", code)
+	}
 }
 
 func TestSecretShareWithoutAKeyIsNotConfigured(t *testing.T) {

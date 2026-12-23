@@ -410,16 +410,49 @@ func TestRecipientMustExistAndBeEnabled(t *testing.T) {
 		t.Fatalf("disabled recipient: %v", err)
 	}
 
-	// A user whose only grant is node-scoped is not a recipient.
-	eve := id.New()
-	if _, err := h.pool.Exec(ctx, `INSERT INTO users (id, username, password_hash) VALUES ($1, 'eve', 'x')`, eve); err != nil {
-		t.Fatal(err)
+	grant := func(uid string, node any, role string, revoked bool) {
+		t.Helper()
+		var revokedAt any
+		if revoked {
+			revokedAt = time.Now()
+		}
+		if _, err := h.pool.Exec(ctx,
+			`INSERT INTO user_node_roles (id, user_id, node_id, role_name, revoked_at) VALUES ($1, $2, $3, $4, $5)`,
+			id.New(), uid, node, role, revokedAt); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, err := h.pool.Exec(ctx, `INSERT INTO user_node_roles (id, user_id, node_id, role_name) VALUES ($1, $2, 'node-1', 'admin')`, id.New(), eve); err != nil {
-		t.Fatal(err)
+	newUser := func(name string) string {
+		t.Helper()
+		uid := id.New()
+		if _, err := h.pool.Exec(ctx, `INSERT INTO users (id, username, password_hash) VALUES ($1, $2, 'x')`, uid, name); err != nil {
+			t.Fatal(err)
+		}
+		return uid
+	}
+
+	// Any active grant counts, whatever its scope; several grants list once.
+	eve := newUser("eve")
+	grant(eve, "node-1", "operator", false)
+	frank := newUser("frank")
+	grant(frank, nil, "admin", false)
+	grant(frank, "node-1", "operator", false)
+	grant(frank, "node-2", "viewer", false)
+	// Only revoked grants, at either scope: not a recipient.
+	gina := newUser("gina")
+	grant(gina, nil, "admin", true)
+	grant(gina, "node-1", "operator", true)
+	// No grant at all.
+	hank := newUser("hank")
+
+	for name, uid := range map[string]string{"gina": gina, "hank": hank} {
+		in.RecipientUserID = uid
+		if _, err := h.svc.Send(ctx, in); !errs.Is(err, coresecretshare.ErrNoRecipient) {
+			t.Fatalf("%s as recipient: %v", name, err)
+		}
 	}
 	in.RecipientUserID = eve
-	if _, err := h.svc.Send(ctx, in); !errs.Is(err, coresecretshare.ErrNoRecipient) {
+	if _, err := h.svc.Send(ctx, in); err != nil {
 		t.Fatalf("node-scoped recipient: %v", err)
 	}
 	got, err := h.svc.Recipients(ctx, h.alice)
@@ -430,8 +463,8 @@ func TestRecipientMustExistAndBeEnabled(t *testing.T) {
 	for _, r := range got {
 		names = append(names, r.Username)
 	}
-	if strings.Join(names, ",") != "charlie" {
-		t.Errorf("Recipients(alice) = %v, want [charlie] (bob disabled, eve node-scoped, alice self)", names)
+	if strings.Join(names, ",") != "charlie,eve,frank" {
+		t.Errorf("Recipients(alice) = %v, want [charlie eve frank] (bob disabled, gina revoked, hank no grant, alice self)", names)
 	}
 }
 

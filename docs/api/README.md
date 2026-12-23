@@ -175,8 +175,10 @@ the observability strategy. Two fields deserve alerts:
 
 ### Secrets — one-time files between two users
 
-Every route needs `secrets.share` (all four roles hold it) held fleet-wide,
-and nothing else: no page access or access bundle. `GET /auth/me` reports it as
+Every route needs `secrets.share` (all four roles hold it) through any active
+role grant, fleet-wide or on a single node: sharing is between people, so the
+grant's scope does not matter. Nothing else is needed: no page access or access
+bundle. Every other permission keeps its own scope rules. `GET /auth/me` reports it as
 `can_share_secrets`, which shows the Secrets menu item. The `secrets` page
 still exists but gates nothing. Every route refuses a `Sec-Fetch-Site` other than
 `same-origin`, and every non-GET route needs the header `X-Atlas-Request: 1`;
@@ -189,11 +191,11 @@ database and the key could read secrets that have not been revealed yet.
 | Route | Purpose |
 | --- | --- |
 | `GET /api/v1/secrets/config` | `enabled`, `max_bytes`, `max_entries`, `max_depth`, `max_path_bytes`, `ttl_hours`, `default_ttl_hours`. `200` even when not configured. |
-| `GET /api/v1/secrets/recipients` | Enabled users, other than the caller, who hold `secrets.share` fleet-wide, as `user_id` and `username` only. |
+| `GET /api/v1/secrets/recipients` | Enabled users, other than the caller, who hold `secrets.share` through any active grant at any scope, each listed once, as `user_id` and `username` only. |
 | `GET /api/v1/secrets/inbox` | Pending secrets sent to the caller. Metadata only. |
 | `GET /api/v1/secrets/sent` | Pending secrets the caller sent. |
 | `GET /api/v1/secrets/history?limit=` | Created, revealed, revoked and expired events for the caller's secrets (1–500, default 100), kept 180 days. No names. |
-| `POST /api/v1/secrets` | Body is the raw bytes: one file, or a stored (uncompressed) zip for several files or a folder. Details travel in headers, never the URL (a query string is refused): `X-Atlas-Secret-Recipient` (user id), `X-Atlas-Secret-Kind` (`file` or `archive`), `X-Atlas-Secret-TTL-Hours` (`1`, `24`, `72` or `168`; default 24) and `X-Atlas-Secret-Name` (percent-encoded UTF-8). The recipient must be enabled and hold `secrets.share` fleet-wide. `201` with the metadata; `413 payload_too_large` over `max_bytes`; `400` for an archive the server refuses. The server reads the zip's directory to check limits and never extracts it. |
+| `POST /api/v1/secrets` | Body is the raw bytes: one file, or a stored (uncompressed) zip for several files or a folder. Details travel in headers, never the URL (a query string is refused): `X-Atlas-Secret-Recipient` (user id), `X-Atlas-Secret-Kind` (`file` or `archive`), `X-Atlas-Secret-TTL-Hours` (`1`, `24`, `72` or `168`; default 24) and `X-Atlas-Secret-Name` (percent-encoded UTF-8). The recipient must be enabled and hold `secrets.share` through an active grant at any scope; otherwise `400`. `201` with the metadata; `413 payload_too_large` over `max_bytes`; `400` for an archive the server refuses. The server reads the zip's directory to check limits and never extracts it. |
 | `POST /api/v1/secrets/{id}/reveal` | The bytes, as `application/octet-stream` with `Content-Disposition: attachment`, and the secret is deleted. |
 | `DELETE /api/v1/secrets/{id}` | The sender revokes a pending secret. `204`. |
 

@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -13,7 +14,6 @@ import (
 	"time"
 
 	"github.com/hexane/atlas/internal/api/session"
-	"github.com/hexane/atlas/internal/core/pageauthz"
 	"github.com/hexane/atlas/internal/core/secretshare"
 	"github.com/hexane/atlas/internal/core/user"
 	"github.com/hexane/atlas/internal/platform/errs"
@@ -50,9 +50,8 @@ const SecretUploadOverhead = 256 << 10
 func SecretUploadLimit(maxBytes int64) int64 { return maxBytes + SecretUploadOverhead }
 
 // secretRoute checks, in order, that the request comes from Atlas's own
-// pages and that the caller holds secrets.share fleet-wide. No page access
-// is needed: every role holds the permission, and sharing is not a view of
-// any part of the fleet.
+// pages and that the caller holds secrets.share (see [Handler.canShareSecrets]).
+// No page access is needed.
 func (h *Handler) secretRoute(next httpx.Handler) http.Handler {
 	return httpx.Handler(func(w http.ResponseWriter, r *http.Request) error {
 		const op = "v1.Handler.secretRoute"
@@ -62,11 +61,36 @@ func (h *Handler) secretRoute(next httpx.Handler) http.Handler {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get(SecretRequestHeader) != "1" {
 			return errs.New(errs.CodePermissionDenied, "this request must come from Atlas itself").WithOp(op)
 		}
-		if err := h.requirePermission(r, user.PermissionSecretsShare, pageauthz.PageNone); err != nil {
+		p, ok := session.PrincipalFrom(r.Context())
+		if !ok {
+			return errs.New(errs.CodeUnauthenticated, "authentication required").WithOp(op)
+		}
+		can, err := h.canShareSecrets(r.Context(), p)
+		if err != nil {
 			return err
+		}
+		if !can {
+			return user.ErrPermissionDenied
 		}
 		return next(w, r)
 	})
+}
+
+// canShareSecrets reports whether principal holds secrets.share through any
+// active grant, fleet-wide or on one node: sharing is between people, so the
+// scope does not matter. Only secrets use this rule; every other permission
+// keeps its own scope check. Disabled users never get here: their sessions
+// do not resolve.
+func (h *Handler) canShareSecrets(ctx context.Context, principal user.Principal) (bool, error) {
+	if h.deps.Authz == nil {
+		// Same "not wired in on this instance" convention as requirePermission.
+		return true, nil
+	}
+	fleetWide, nodeIDs, err := h.deps.Authz.AuthorizedNodes(ctx, principal, user.PermissionSecretsShare)
+	if err != nil {
+		return false, err
+	}
+	return fleetWide || len(nodeIDs) > 0, nil
 }
 
 func (h *Handler) secrets(op string) (*secretshare.Service, error) {

@@ -16,11 +16,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// holdsSecretsShare is true when user u holds secrets.share fleet-wide.
+// holdsSecretsShare is true when user u holds secrets.share through any
+// active grant, fleet-wide or on a single node: sharing is between people,
+// not about a node. EXISTS keeps a user with several grants to one row.
 const holdsSecretsShare = `
 	SELECT 1 FROM user_node_roles unr
 	JOIN role_permissions rp ON rp.role_name = unr.role_name
-	WHERE unr.user_id = u.id AND unr.revoked_at IS NULL AND unr.node_id IS NULL
+	WHERE unr.user_id = u.id AND unr.revoked_at IS NULL
 	  AND rp.permission_key = 'secrets.share'`
 
 // recipientQuery matches user $1 if a secret may be sent to them.

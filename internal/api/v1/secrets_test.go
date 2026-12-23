@@ -14,6 +14,7 @@ import (
 	"time"
 
 	api "github.com/hexane/atlas/internal/api"
+	v1 "github.com/hexane/atlas/internal/api/v1"
 	"github.com/hexane/atlas/internal/core/pageauthz"
 	"github.com/hexane/atlas/internal/core/secretshare"
 	"github.com/hexane/atlas/internal/core/user"
@@ -131,7 +132,7 @@ type secretServer struct {
 
 // newSecretServer starts the API with a secret service over store (nil:
 // no key configured) and logs in a user with a fleet-wide grant of role.
-func newSecretServer(t *testing.T, authz roleAuthorizer, store *memSecretStore, maxBytes int64, opts ...func(*api.Deps)) secretServer {
+func newSecretServer(t *testing.T, authz v1.Authorizer, store *memSecretStore, maxBytes int64, opts ...func(*api.Deps)) secretServer {
 	t.Helper()
 	u := testUser(t, "alice", secretPassword)
 	var svc *secretshare.Service
@@ -372,15 +373,35 @@ func TestSecretRoutesRequireThePermissionNotAPage(t *testing.T) {
 		}
 	}
 
-	scoped := newSecretServer(t, roleAuthorizer{role: user.RoleAdmin, nodeID: "node-1"}, newMemSecretStore(), 1<<20)
+	// A node-scoped grant is enough: sharing is between people, not nodes.
+	scoped := newSecretServer(t, roleAuthorizer{role: user.RoleOperator, nodeID: "node-1"}, newMemSecretStore(), 1<<20, withNoPages)
+	if resp := scoped.send(t, []byte("x"), "", nil); resp.StatusCode != http.StatusCreated {
+		t.Errorf("node-scoped operator: send = %d, want 201", resp.StatusCode)
+	}
+	if resp := scoped.request(t, http.MethodGet, "/secrets/inbox", nil, nil); resp.StatusCode != http.StatusOK {
+		t.Errorf("node-scoped operator: inbox = %d, want 200", resp.StatusCode)
+	}
+
+	// No active grant at all: every route refused, nothing stored.
+	none := newSecretServer(t, noGrants{}, newMemSecretStore(), 1<<20)
 	for _, rt := range routes {
-		if resp := scoped.request(t, rt.method, rt.path, []byte("x"), uploadHeaders("recipient_user_id="+recipientID+"&kind=file", nil)); resp.StatusCode != http.StatusForbidden {
-			t.Errorf("node-scoped grant: %s %s = %d, want 403", rt.method, rt.path, resp.StatusCode)
+		if resp := none.request(t, rt.method, rt.path, []byte("x"), uploadHeaders("recipient_user_id="+recipientID+"&kind=file", nil)); resp.StatusCode != http.StatusForbidden {
+			t.Errorf("no grant: %s %s = %d, want 403", rt.method, rt.path, resp.StatusCode)
 		}
 	}
-	if len(scoped.store.pending) != 0 {
+	if len(none.store.pending) != 0 {
 		t.Error("a refused send was stored")
 	}
+}
+
+// noGrants is a user whose grants are all revoked, or who never had one.
+type noGrants struct{}
+
+func (noGrants) Require(context.Context, user.Principal, user.Permission, string) error {
+	return user.ErrPermissionDenied
+}
+func (noGrants) AuthorizedNodes(context.Context, user.Principal, user.Permission) (bool, map[string]bool, error) {
+	return false, map[string]bool{}, nil
 }
 
 func withNoPages(d *api.Deps) { d.PageAuthz = noPages{} }
@@ -612,20 +633,21 @@ func TestSecretRecipientNeedsNoPage(t *testing.T) {
 	}
 }
 
-// /auth/me reports can_share_secrets for every fleet-wide role, with no
-// page access, and not for a node-scoped grant.
+// /auth/me reports can_share_secrets for any active grant, fleet-wide or
+// node-scoped, with no page access; not for a user with no grant.
 func TestCurrentUserReportsCanShareSecrets(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name  string
-		authz roleAuthorizer
+		authz v1.Authorizer
 		want  bool
 	}{
 		{"viewer", roleAuthorizer{role: user.RoleViewer}, true},
 		{"operator", roleAuthorizer{role: user.RoleOperator}, true},
 		{"admin", roleAuthorizer{role: user.RoleAdmin}, true},
 		{"superadmin", roleAuthorizer{role: user.RoleSuperadmin}, true},
-		{"node-scoped admin", roleAuthorizer{role: user.RoleAdmin, nodeID: "node-1"}, false},
+		{"node-scoped operator", roleAuthorizer{role: user.RoleOperator, nodeID: "node-1"}, true},
+		{"no grant", noGrants{}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
