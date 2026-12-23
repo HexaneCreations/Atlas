@@ -127,33 +127,97 @@ func TestSecretShareLimitsThroughTheServer(t *testing.T) {
 	}
 }
 
-// A user holding secrets.share but no access to the Secrets page cannot be
-// sent a secret, and is not offered as a recipient.
-func TestSecretShareRecipientWithoutThePage(t *testing.T) {
+// Sharing needs only secrets.share held fleet-wide: viewers with no page
+// access and no access bundle see it, are offered as recipients, receive
+// and reveal once. A user whose role grant is revoked gets none of it.
+func TestSecretShareNeedsOnlyThePermission(t *testing.T) {
 	base := bootServerWith(t, func(c *config.Config) { c.SecretShare.EncryptionKey = testSecretShareKey }, log.Discard())
 	alice := authenticatedTestClient(t, base, "viewer")
 	carol := authenticatedTestClient(t, base, "viewer")
-	carolID := currentUserID(t, carol, base)
+	dave := authenticatedTestClient(t, base, "viewer")
+	aliceID, carolID, daveID := currentUserID(t, alice, base), currentUserID(t, carol, base), currentUserID(t, dave, base)
 
 	pool, err := pgxpool.New(context.Background(), os.Getenv(testDatabaseURLEnv))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if _, err := pool.Exec(context.Background(),
-		`DELETE FROM user_page_access WHERE user_id = $1 AND page_key = 'secrets'`, carolID); err != nil {
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `DELETE FROM user_page_access WHERE user_id = ANY($1)`, []string{aliceID, carolID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE user_node_roles SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, daveID); err != nil {
 		t.Fatal(err)
 	}
 
-	_, rec := getJSON(t, alice, base+"/api/v1/secrets/recipients")
-	if strings.Contains(mustJSON(t, rec), carolID) {
-		t.Error("a user without the Secrets page was offered as a recipient")
+	for name, c := range map[string]struct {
+		client *http.Client
+		want   bool
+	}{"alice": {alice, true}, "carol": {carol, true}, "dave": {dave, false}} {
+		_, me := getJSON(t, c.client, base+"/api/v1/auth/me")
+		if me["can_share_secrets"] != c.want {
+			t.Errorf("%s: can_share_secrets = %v, want %v", name, me["can_share_secrets"], c.want)
+		}
+		if pages, _ := me["page_access"].([]any); c.want && len(pages) != 0 {
+			t.Errorf("%s still has page access: %v", name, pages)
+		}
 	}
-	resp := secretRequest(t, alice, http.MethodPost, base+"/api/v1/secrets", []byte("x"), "a.txt",
+
+	code, rec := getJSON(t, alice, base+"/api/v1/secrets/recipients")
+	text := mustJSON(t, rec)
+	if code != http.StatusOK || !strings.Contains(text, carolID) || strings.Contains(text, daveID) || strings.Contains(text, aliceID) {
+		t.Fatalf("recipients = %d %s: want carol, not dave or the caller", code, text)
+	}
+
+	const content = "API_TOKEN=fake-no-page-value\n"
+	resp := secretRequest(t, alice, http.MethodPost, base+"/api/v1/secrets", []byte(content), "creds.txt",
 		"X-Atlas-Secret-Recipient", carolID, "X-Atlas-Secret-Kind", "file")
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("send to a user without the page: %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusCreated {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("send to a viewer with no pages: %d %s", resp.StatusCode, b)
 	}
+	var created map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&created)
+	shareID := created["id"].(string)
+
+	if code, inbox := getJSON(t, carol, base+"/api/v1/secrets/inbox"); code != http.StatusOK || !strings.Contains(mustJSON(t, inbox), shareID) {
+		t.Fatalf("carol's inbox = %d", code)
+	}
+	resp = secretRequest(t, carol, http.MethodPost, base+"/api/v1/secrets/"+shareID+"/reveal", nil, "")
+	if body, _ := io.ReadAll(resp.Body); resp.StatusCode != http.StatusOK || string(body) != content {
+		t.Fatalf("carol's reveal: %d", resp.StatusCode)
+	}
+	again := secretRequest(t, carol, http.MethodPost, base+"/api/v1/secrets/"+shareID+"/reveal", nil, "")
+	unknown := secretRequest(t, carol, http.MethodPost, base+"/api/v1/secrets/"+strings.Repeat("0", 32)+"/reveal", nil, "")
+	if again.StatusCode != http.StatusNotFound || unknown.StatusCode != http.StatusNotFound || errorMessage(t, again) != errorMessage(t, unknown) {
+		t.Fatalf("second reveal %d and unknown id %d must be the same 404", again.StatusCode, unknown.StatusCode)
+	}
+
+	// Without secrets.share: no routes, not a recipient.
+	if code, _ := getJSON(t, dave, base+"/api/v1/secrets/inbox"); code != http.StatusForbidden {
+		t.Errorf("dave's inbox = %d, want 403", code)
+	}
+	if resp := secretRequest(t, dave, http.MethodPost, base+"/api/v1/secrets", []byte("x"), "a.txt",
+		"X-Atlas-Secret-Recipient", carolID, "X-Atlas-Secret-Kind", "file"); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("dave's send = %d, want 403", resp.StatusCode)
+	}
+	if resp := secretRequest(t, alice, http.MethodPost, base+"/api/v1/secrets", []byte("x"), "a.txt",
+		"X-Atlas-Secret-Recipient", daveID, "X-Atlas-Secret-Kind", "file"); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("send to dave = %d, want 400", resp.StatusCode)
+	}
+}
+
+func errorMessage(t *testing.T, resp *http.Response) string {
+	t.Helper()
+	var body struct {
+		Error struct {
+			Code, Message string
+		}
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	return body.Error.Code + ":" + body.Error.Message
 }
 
 func TestSecretShareWithoutAKeyIsNotConfigured(t *testing.T) {

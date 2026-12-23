@@ -10,6 +10,7 @@ function user(pageAccess: PageAccessEntry[]): CurrentUser {
     is_superadmin: false,
     can_manage_notifications: false,
     can_enroll_fleet: false,
+    can_share_secrets: false,
     page_access: pageAccess,
   };
 }

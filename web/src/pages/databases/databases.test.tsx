@@ -80,7 +80,7 @@ function list(dbs: Database[]): ListDatabasesResponse {
 function user(over: Partial<CurrentUser> = {}): CurrentUser {
   return {
     user_id: "u1", username: "someone", can_manage_users: false, is_superadmin: false, can_manage_notifications: false,
-    can_enroll_fleet: false, page_access: [{ page: "databases", fleet_wide: true }], ...over,
+    can_enroll_fleet: false, can_share_secrets: true, page_access: [{ page: "databases", fleet_wide: true }], ...over,
   };
 }
 

@@ -53,7 +53,10 @@ const (
 	PageUsers      Page = "users"
 	PageWebsites   Page = "websites"
 	PageDatabases  Page = "databases"
-	PageSecrets    Page = "secrets"
+	// PageSecrets gates nothing: secret sharing needs only the
+	// secrets.share permission. It stays known because migration 0029
+	// created its pages row and existing grants may name it.
+	PageSecrets Page = "secrets"
 )
 
 // FleetOnlyPages have no per-node concept: a grant naming one of these must

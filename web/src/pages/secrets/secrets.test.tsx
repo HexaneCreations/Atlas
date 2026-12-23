@@ -4,12 +4,13 @@ import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { revealSecret, revokeSecret, uploadSecret, RevealInterruptedError } from "../../api/client";
 import { secretKeys } from "../../api/queries";
-import type { CurrentUser, ListSecretHistoryResponse, ListSecretsResponse, SecretConfig, SecretShare } from "../../api/types";
+import type { CurrentUser, UserAccessResponse, ListSecretHistoryResponse, ListSecretsResponse, SecretConfig, SecretShare } from "../../api/types";
 import { AuthProvider } from "../../auth/AuthContext";
 import { ToastProvider } from "../../components/Toast";
 import { canSeeNavPage } from "../../shell/pageAccess";
 import { NAV_PAGES } from "../../shell/pages";
-import { ALL_PAGES, FLEET_ONLY_PAGES } from "../accessEditor";
+import { App } from "../../App";
+import { ALL_PAGES, FLEET, diff, toDraft } from "../accessEditor";
 import { SecretsPage } from "../SecretsPage";
 import { InboxTable, SentTable } from "./SecretTables";
 import { ReviewList } from "./SendSecretModal";
@@ -32,7 +33,7 @@ const share = (over: Partial<SecretShare> = {}): SecretShare => ({
 function user(over: Partial<CurrentUser> = {}): CurrentUser {
   return {
     user_id: "u1", username: "someone", can_manage_users: false, is_superadmin: false, can_manage_notifications: false,
-    can_enroll_fleet: false, page_access: [{ page: "secrets", fleet_wide: true }], ...over,
+    can_enroll_fleet: false, can_share_secrets: true, page_access: [], ...over,
   };
 }
 
@@ -53,6 +54,20 @@ function renderPage(config: SecretConfig, data: { inbox?: ListSecretsResponse; s
   );
 }
 
+function renderApp(me: CurrentUser, path: string): string {
+  const client = new QueryClient();
+  client.setQueryData(["auth", "me"], me);
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[path]}>
+        <AuthProvider><ToastProvider><App /></ToastProvider></AuthProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+const main = (html: string) => /<main[^>]*>(.*)<\/main>/s.exec(html)?.[1] ?? "";
+
 describe("Secrets page", () => {
   it("says calmly when sharing is not set up, with no tabs", () => {
     const html = renderPage({ ...CONFIG, enabled: false });
@@ -71,14 +86,32 @@ describe("Secrets page", () => {
     expect(html).toContain("Reveal and download");
   });
 
-  it("is in the nav for whoever has the secrets page, and in the access editor", () => {
-    const nav = NAV_PAGES.find((p) => p.page === "secrets");
-    expect(nav?.label).toBe("Secrets");
+  it("is in the Monitor nav for anyone who can share secrets, with no page access at all", () => {
+    const nav = NAV_PAGES.find((p) => p.to === "/secrets");
+    expect(nav).toMatchObject({ label: "Secrets", section: "Monitor", flag: "can_share_secrets" });
+    expect(nav?.page).toBeUndefined();
     if (!nav) return;
-    expect(canSeeNavPage(user(), nav)).toBe(true);
-    expect(canSeeNavPage(user({ page_access: [] }), nav)).toBe(false);
-    expect(ALL_PAGES).toContain("secrets");
-    expect(FLEET_ONLY_PAGES.has("secrets")).toBe(true);
+    const viewer = user({ page_access: [] });
+    expect(canSeeNavPage(viewer, nav)).toBe(true);
+    expect(canSeeNavPage(user({ can_share_secrets: false, page_access: [{ page: "secrets", fleet_wide: true }] }), nav)).toBe(false);
+    expect(renderApp(viewer, "/")).toContain('href="/secrets"');
+    expect(renderApp(user({ can_share_secrets: false }), "/")).not.toContain('href="/secrets"');
+  });
+
+  it("is routable for can_share_secrets alone", () => {
+    expect(main(renderApp(user({ page_access: [] }), "/secrets"))).toContain("animate-pulse");
+    expect(main(renderApp(user({ can_share_secrets: false }), "/secrets"))).not.toContain("animate-pulse");
+  });
+
+  it("is no longer an assignable page, and an old grant is removed with a reason", () => {
+    expect(ALL_PAGES).not.toContain("secrets");
+    const at = "2026-12-20T10:00:00Z";
+    const server: UserAccessResponse = {
+      version: "v1", roles: [{ id: "g1", role: "viewer", fleet_wide: true, granted_at: at }],
+      pages: [{ id: "p1", page: "secrets", fleet_wide: true, granted_at: at }], bundles: [],
+    };
+    const changes = diff(server, toDraft(server));
+    expect(changes).toEqual([{ op: "revoke", kind: "page", row: FLEET, value: "secrets", removedBecause: "this page no longer needs access" }]);
   });
 });
 

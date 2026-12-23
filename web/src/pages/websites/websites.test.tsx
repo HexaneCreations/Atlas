@@ -65,7 +65,7 @@ const group = (id: string, name: string, position: number): MonitorGroup => ({ i
 function user(over: Partial<CurrentUser> = {}): CurrentUser {
   return {
     user_id: "u1", username: "someone", can_manage_users: false, is_superadmin: false, can_manage_notifications: false,
-    can_enroll_fleet: false, page_access: [{ page: "websites", fleet_wide: true }], ...over,
+    can_enroll_fleet: false, can_share_secrets: true, page_access: [{ page: "websites", fleet_wide: true }], ...over,
   };
 }
 

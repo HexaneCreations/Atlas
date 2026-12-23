@@ -34,7 +34,7 @@ export interface NavPage {
   page?: Page;
   /** Shown only to a caller for whom GET /auth/me reports this true, whatever
    *  its page access: these reach privileged control-plane surfaces. */
-  flag?: keyof Pick<CurrentUser, "can_manage_users" | "can_manage_notifications">;
+  flag?: keyof Pick<CurrentUser, "can_manage_users" | "can_manage_notifications" | "can_share_secrets">;
 }
 
 export const NAV_PAGES: NavPage[] = [
@@ -45,10 +45,12 @@ export const NAV_PAGES: NavPage[] = [
   { to: "/services", label: "Services", icon: Layers, section: "Monitor", page: "services" },
   { to: "/websites", label: "Websites", icon: Globe, section: "Monitor", page: "websites" },
   { to: "/databases", label: "Databases", icon: Database, section: "Monitor", page: "databases" },
+  // Gated on secrets.share, held by every role, not on page access; in a
+  // section every role sees.
+  { to: "/secrets", label: "Secrets", icon: KeyRound, section: "Monitor", flag: "can_share_secrets" },
   { to: "/cron", label: "Scheduled jobs", icon: Clock, section: "Infrastructure", page: "cron" },
   { to: "/ports", label: "Ports", icon: Network, section: "Infrastructure", page: "ports" },
   { to: "/disks", label: "Disks", icon: HardDrive, section: "Infrastructure", page: "disks" },
   { to: "/users", label: "Users", icon: Users, section: "Admin", page: "users", flag: "can_manage_users" },
-  { to: "/secrets", label: "Secrets", icon: KeyRound, section: "Admin", page: "secrets" },
   { to: "/notifications", label: "Notifications", icon: Bell, section: "Admin", flag: "can_manage_notifications" },
 ];

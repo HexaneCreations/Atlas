@@ -112,18 +112,15 @@ func (m *memSecretStore) Recipients(context.Context, string) ([]secretshare.Reci
 	return []secretshare.Recipient{{UserID: recipientID, Username: "bob"}}, nil
 }
 
-// denyPages refuses one page and allows everything else.
-type denyPages struct{ page pageauthz.Page }
+// noPages refuses every page to everyone: secret sharing must not need one.
+type noPages struct{}
 
-func (d denyPages) Require(_ context.Context, _ string, page pageauthz.Page, _ string) error {
-	if page == d.page {
-		return errs.New(errs.CodePermissionDenied, "no access to this page")
-	}
-	return nil
+func (noPages) Require(context.Context, string, pageauthz.Page, string) error {
+	return errs.New(errs.CodePermissionDenied, "no access to this page")
 }
-func (denyPages) AccessibleNodeIDs(context.Context, string) ([]string, error) { return nil, nil }
-func (denyPages) EffectiveAccessByPage(context.Context, string) (map[pageauthz.Page]pageauthz.PageReach, error) {
-	return nil, nil
+func (noPages) AccessibleNodeIDs(context.Context, string) ([]string, error) { return nil, nil }
+func (noPages) EffectiveAccessByPage(context.Context, string) (map[pageauthz.Page]pageauthz.PageReach, error) {
+	return map[pageauthz.Page]pageauthz.PageReach{}, nil
 }
 
 type secretServer struct {
@@ -352,36 +349,41 @@ func TestSecretRoutesRequireTheRequestHeaderAndSameOrigin(t *testing.T) {
 	}
 }
 
-func TestSecretRoutesRequireThePermissionAndThePage(t *testing.T) {
+// Every route needs secrets.share held fleet-wide, and nothing else: a
+// caller without a single page reaches them all.
+func TestSecretRoutesRequireThePermissionNotAPage(t *testing.T) {
 	t.Parallel()
 	routes := []struct{ method, path string }{
 		{http.MethodGet, "/secrets/config"}, {http.MethodGet, "/secrets/recipients"},
 		{http.MethodGet, "/secrets/inbox"}, {http.MethodGet, "/secrets/sent"}, {http.MethodGet, "/secrets/history"},
-		{http.MethodPost, "/secrets?recipient_user_id=" + recipientID + "&kind=file"},
+		{http.MethodPost, "/secrets"},
 		{http.MethodPost, "/secrets/" + strings.Repeat("a", 32) + "/reveal"},
 		{http.MethodDelete, "/secrets/" + strings.Repeat("a", 32)},
 	}
 	for _, role := range []string{user.RoleViewer, user.RoleOperator, user.RoleAdmin, user.RoleSuperadmin} {
-		s := newSecretServer(t, roleAuthorizer{role: role}, newMemSecretStore(), 1<<20)
-		if resp := s.request(t, http.MethodGet, "/secrets/inbox", nil, nil); resp.StatusCode != http.StatusOK {
-			t.Errorf("%s: inbox %d", role, resp.StatusCode)
+		s := newSecretServer(t, roleAuthorizer{role: role}, newMemSecretStore(), 1<<20, withNoPages)
+		for _, rt := range []string{"/secrets/config", "/secrets/recipients", "/secrets/inbox", "/secrets/sent", "/secrets/history"} {
+			if resp := s.request(t, http.MethodGet, rt, nil, nil); resp.StatusCode != http.StatusOK {
+				t.Errorf("%s without pages: GET %s = %d, want 200", role, rt, resp.StatusCode)
+			}
+		}
+		if resp := s.send(t, []byte("x"), "", nil); resp.StatusCode != http.StatusCreated {
+			t.Errorf("%s without pages: send = %d, want 201", role, resp.StatusCode)
 		}
 	}
 
 	scoped := newSecretServer(t, roleAuthorizer{role: user.RoleAdmin, nodeID: "node-1"}, newMemSecretStore(), 1<<20)
-	noPage := newSecretServer(t, roleAuthorizer{role: user.RoleAdmin}, newMemSecretStore(), 1<<20,
-		func(d *api.Deps) { d.PageAuthz = denyPages{page: pageauthz.PageSecrets} })
-	for name, s := range map[string]secretServer{"node-scoped grant": scoped, "no Secrets page": noPage} {
-		for _, rt := range routes {
-			if resp := s.request(t, rt.method, rt.path, []byte("x"), nil); resp.StatusCode != http.StatusForbidden {
-				t.Errorf("%s: %s %s = %d, want 403", name, rt.method, rt.path, resp.StatusCode)
-			}
-		}
-		if len(s.store.pending) != 0 {
-			t.Errorf("%s: a refused send was stored", name)
+	for _, rt := range routes {
+		if resp := scoped.request(t, rt.method, rt.path, []byte("x"), uploadHeaders("recipient_user_id="+recipientID+"&kind=file", nil)); resp.StatusCode != http.StatusForbidden {
+			t.Errorf("node-scoped grant: %s %s = %d, want 403", rt.method, rt.path, resp.StatusCode)
 		}
 	}
+	if len(scoped.store.pending) != 0 {
+		t.Error("a refused send was stored")
+	}
 }
+
+func withNoPages(d *api.Deps) { d.PageAuthz = noPages{} }
 
 func TestSecretUploadOverTheLimitIs413(t *testing.T) {
 	t.Parallel()
@@ -590,50 +592,51 @@ func TestSecretSendRefusesDetailsInTheURL(t *testing.T) {
 	}
 }
 
-// denyPageFor refuses one page to one user only.
-type denyPageFor struct {
-	denyPages
-	userID string
-	err    error
-}
-
-func (d denyPageFor) Require(ctx context.Context, userID string, page pageauthz.Page, nodeID string) error {
-	if userID != d.userID {
-		return nil
-	}
-	if d.err != nil {
-		return d.err
-	}
-	return d.denyPages.Require(ctx, userID, page, nodeID)
-}
-
-// A recipient who cannot open the Secrets page is neither offered nor
-// accepted; a failing page check is not read as a refusal.
-func TestSecretRecipientNeedsTheSecretsPage(t *testing.T) {
+// A recipient with no page access at all is offered, can be sent a
+// secret, and can reveal it once.
+func TestSecretRecipientNeedsNoPage(t *testing.T) {
 	t.Parallel()
-	s := newSecretServer(t, roleAuthorizer{role: user.RoleViewer}, newMemSecretStore(), 1<<20,
-		func(d *api.Deps) {
-			d.PageAuthz = denyPageFor{denyPages: denyPages{page: pageauthz.PageSecrets}, userID: recipientID}
-		})
+	s := newSecretServer(t, roleAuthorizer{role: user.RoleViewer}, newMemSecretStore(), 1<<20, withNoPages)
 
-	resp := s.send(t, []byte("x"), "", nil)
-	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(errorCode(t, resp), "cannot receive") {
-		t.Fatalf("send to a recipient without the page: %d", resp.StatusCode)
-	}
-	if len(s.store.pending) != 0 {
-		t.Error("stored a secret for a recipient without the page")
-	}
 	var list struct{ Recipients []map[string]any }
 	_ = json.NewDecoder(s.request(t, http.MethodGet, "/secrets/recipients", nil, nil).Body).Decode(&list)
-	if len(list.Recipients) != 0 {
-		t.Errorf("recipients offered a user without the page: %v", list.Recipients)
+	if len(list.Recipients) != 1 || list.Recipients[0]["user_id"] != recipientID || len(list.Recipients[0]) != 2 {
+		t.Fatalf("recipients = %v, want only {user_id, username} of the recipient", list.Recipients)
 	}
+	resp := s.send(t, []byte("x"), "", nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("send to a recipient without pages: %d", resp.StatusCode)
+	}
+	if len(s.store.pending) != 1 {
+		t.Fatal("the secret was not stored")
+	}
+}
 
-	down := newSecretServer(t, roleAuthorizer{role: user.RoleViewer}, newMemSecretStore(), 1<<20,
-		func(d *api.Deps) {
-			d.PageAuthz = denyPageFor{userID: recipientID, err: errs.New(errs.CodeUnavailable, "database down")}
+// /auth/me reports can_share_secrets for every fleet-wide role, with no
+// page access, and not for a node-scoped grant.
+func TestCurrentUserReportsCanShareSecrets(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		authz roleAuthorizer
+		want  bool
+	}{
+		{"viewer", roleAuthorizer{role: user.RoleViewer}, true},
+		{"operator", roleAuthorizer{role: user.RoleOperator}, true},
+		{"admin", roleAuthorizer{role: user.RoleAdmin}, true},
+		{"superadmin", roleAuthorizer{role: user.RoleSuperadmin}, true},
+		{"node-scoped admin", roleAuthorizer{role: user.RoleAdmin, nodeID: "node-1"}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s := newSecretServer(t, c.authz, newMemSecretStore(), 1<<20, withNoPages)
+			var me map[string]any
+			if err := json.NewDecoder(s.request(t, http.MethodGet, "/auth/me", nil, nil).Body).Decode(&me); err != nil {
+				t.Fatal(err)
+			}
+			if got, ok := me["can_share_secrets"].(bool); !ok || got != c.want {
+				t.Errorf("can_share_secrets = %v, want %v", me["can_share_secrets"], c.want)
+			}
 		})
-	if resp := down.send(t, []byte("x"), "", nil); resp.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("page check failing: %d, want 503", resp.StatusCode)
 	}
 }

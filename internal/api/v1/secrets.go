@@ -50,7 +50,9 @@ const SecretUploadOverhead = 256 << 10
 func SecretUploadLimit(maxBytes int64) int64 { return maxBytes + SecretUploadOverhead }
 
 // secretRoute checks, in order, that the request comes from Atlas's own
-// pages and that the caller holds secrets.share and the Secrets page.
+// pages and that the caller holds secrets.share fleet-wide. No page access
+// is needed: every role holds the permission, and sharing is not a view of
+// any part of the fleet.
 func (h *Handler) secretRoute(next httpx.Handler) http.Handler {
 	return httpx.Handler(func(w http.ResponseWriter, r *http.Request) error {
 		const op = "v1.Handler.secretRoute"
@@ -60,7 +62,7 @@ func (h *Handler) secretRoute(next httpx.Handler) http.Handler {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get(SecretRequestHeader) != "1" {
 			return errs.New(errs.CodePermissionDenied, "this request must come from Atlas itself").WithOp(op)
 		}
-		if err := h.requirePermission(r, user.PermissionSecretsShare, pageauthz.PageSecrets); err != nil {
+		if err := h.requirePermission(r, user.PermissionSecretsShare, pageauthz.PageNone); err != nil {
 			return err
 		}
 		return next(w, r)
@@ -142,13 +144,6 @@ func (h *Handler) ListSecretRecipients(w http.ResponseWriter, r *http.Request) e
 	}
 	out := make([]SecretRecipientResponse, 0, len(list))
 	for _, rc := range list {
-		err := h.recipientCanOpen(r, rc.UserID)
-		if errs.Is(err, secretshare.ErrNoRecipient) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
 		out = append(out, SecretRecipientResponse{UserID: rc.UserID, Username: rc.Username})
 	}
 	httpx.JSON(w, r, http.StatusOK, map[string]any{"recipients": out})
@@ -265,8 +260,8 @@ func (h *Handler) ListSecretHistory(w http.ResponseWriter, r *http.Request) erro
 // SendSecret stores a secret. The body is the raw bytes (one file, or a
 // stored zip); the recipient, kind, lifetime and name are headers
 // ([SecretRecipientHeader], [SecretKindHeader], [SecretTTLHeader],
-// [SecretNameHeader]). The recipient must hold secrets.share fleet-wide
-// (checked by the store) and access to the Secrets page (checked here).
+// [SecretNameHeader]). The recipient must be enabled and hold
+// secrets.share fleet-wide, which the store checks.
 func (h *Handler) SendSecret(w http.ResponseWriter, r *http.Request) error {
 	const op = "v1.Handler.SendSecret"
 	svc, err := h.secrets(op)
@@ -299,9 +294,6 @@ func (h *Handler) SendSecret(w http.ResponseWriter, r *http.Request) error {
 		}
 		in.Name = name
 	}
-	if err := h.recipientCanOpen(r, in.RecipientUserID); err != nil {
-		return err
-	}
 	if r.ContentLength > SecretUploadLimit(svc.MaxBytes()) {
 		return secretshare.ErrTooLarge(svc.MaxBytes())
 	}
@@ -332,24 +324,6 @@ func (h *Handler) SendSecret(w http.ResponseWriter, r *http.Request) error {
 		slog.Time("expires_at", s.ExpiresAt))
 	httpx.JSON(w, r, http.StatusCreated, presentSecret(s))
 	return nil
-}
-
-// recipientCanOpen refuses a recipient without access to the Secrets page:
-// they could never open what they are sent. Unknown users are left to the
-// store, which gives the same answer.
-func (h *Handler) recipientCanOpen(r *http.Request, recipientID string) error {
-	if h.deps.PageAuthz == nil || recipientID == "" {
-		return nil
-	}
-	err := h.deps.PageAuthz.Require(r.Context(), recipientID, pageauthz.PageSecrets, "")
-	switch {
-	case err == nil:
-		return nil
-	case errs.HasCode(err, errs.CodePermissionDenied):
-		return secretshare.ErrNoRecipient
-	default:
-		return err
-	}
 }
 
 // RevealSecret returns a secret's bytes as a download and deletes it. Any

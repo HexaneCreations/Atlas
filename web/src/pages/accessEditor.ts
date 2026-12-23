@@ -25,7 +25,8 @@ export type RoleChoice = EditableRole | "none";
 
 export const EDITABLE_ROLES: readonly EditableRole[] = ["viewer", "operator", "admin"];
 
-/** Every page, in display order — mirrors pageauthz.KnownPages. */
+/** Every assignable page, in display order — pageauthz.KnownPages without
+ *  secrets, which gates nothing: sharing needs only secrets.share. */
 export const ALL_PAGES: readonly Page[] = [
   "overview",
   "nodes",
@@ -38,11 +39,10 @@ export const ALL_PAGES: readonly Page[] = [
   "disks",
   "websites",
   "databases",
-  "secrets",
 ];
 
 /** Pages with no per-node concept — mirrors pageauthz.FleetOnlyPages. */
-export const FLEET_ONLY_PAGES: ReadonlySet<Page> = new Set<Page>(["overview", "nodes", "users", "websites", "databases", "secrets"]);
+export const FLEET_ONLY_PAGES: ReadonlySet<Page> = new Set<Page>(["overview", "nodes", "users", "websites", "databases"]);
 
 export const NODE_PAGES: readonly Page[] = ALL_PAGES.filter((p) => !FLEET_ONLY_PAGES.has(p));
 
@@ -304,13 +304,10 @@ export function diff(server: UserAccessResponse, d: Draft): Change[] {
     const row = rowOf(g);
     if (wantPage.has(`${row}|${g.page}`)) continue;
     const covered = row !== FLEET && fleetPages.has(g.page);
-    out.push({
-      op: "revoke",
-      kind: "page",
-      row,
-      value: g.page,
-      ...(covered ? { removedBecause: "covered by the fleet-wide tick" } : {}),
-    });
+    // A page the editor no longer offers, such as secrets, gates nothing.
+    const unused = !ALL_PAGES.includes(g.page);
+    const removedBecause = unused ? "this page no longer needs access" : covered ? "covered by the fleet-wide tick" : undefined;
+    out.push({ op: "revoke", kind: "page", row, value: g.page, ...(removedBecause ? { removedBecause } : {}) });
   }
   for (const [row, list] of Object.entries(d.pages)) {
     for (const p of list) {

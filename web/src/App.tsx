@@ -149,7 +149,10 @@ function AuthenticatedApp({ pathname }: { pathname: string }) {
                     <Route path="/cron" element={<RequirePage page="cron"><CronPage /></RequirePage>} />
                     <Route path="/ports" element={<RequirePage page="ports"><PortsPage /></RequirePage>} />
                     <Route path="/disks" element={<RequirePage page="disks"><DisksPage /></RequirePage>} />
-                    <Route path="/secrets" element={<RequirePage page="secrets"><SecretsPage /></RequirePage>} />
+                    <Route
+                      path="/secrets"
+                      element={user?.can_share_secrets ? <SecretsPage /> : <Navigate to="/" replace />}
+                    />
                     {/* Users stays gated on can_manage_users, not page_access —
                         a freshly created admin holds user.manage before any
                         page grant (see shell/Sidebar). */}

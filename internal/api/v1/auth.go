@@ -103,6 +103,10 @@ type CurrentUserResponse struct {
 	// "Add server" action. A display hint only: every /fleet/install-commands
 	// endpoint checks PermissionFleetEnroll itself.
 	CanEnrollFleet bool `json:"can_enroll_fleet"`
+	// CanShareSecrets tells the frontend whether to show the Secrets page.
+	// A display hint only: every /secrets endpoint checks
+	// PermissionSecretsShare itself.
+	CanShareSecrets bool `json:"can_share_secrets"`
 	// PageAccess is every page this caller can reach, with the scope it
 	// applies at — the frontend hides nav items and redirects direct-URL
 	// visits to unreachable routes with it. A navigation hint only: every
@@ -141,6 +145,7 @@ func (h *Handler) currentUserResponse(ctx context.Context, principal user.Princi
 		resp.CanManageUsers = h.deps.Authz.Require(ctx, principal, user.PermissionUserManage, "") == nil
 		resp.CanManageNotifications = h.deps.Authz.Require(ctx, principal, user.PermissionNotificationsManage, "") == nil
 		resp.CanEnrollFleet = h.deps.Authz.Require(ctx, principal, user.PermissionFleetEnroll, "") == nil
+		resp.CanShareSecrets = h.deps.Authz.Require(ctx, principal, user.PermissionSecretsShare, "") == nil
 	}
 	if h.deps.UserAdmin != nil {
 		isSuper, err := h.deps.UserAdmin.IsSuperadmin(ctx, principal.UserID)

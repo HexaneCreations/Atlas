@@ -91,6 +91,10 @@ export interface CurrentUser {
    *  enforcement point; every /fleet/install-commands endpoint checks
    *  `fleet.enroll` independently. */
   can_enroll_fleet: boolean;
+  /** True when this caller holds `secrets.share` fleet-wide (every role
+   *  does). Shows the Secrets page; a display hint only, every /secrets
+   *  endpoint checks the permission itself. */
+  can_share_secrets: boolean;
 }
 
 /** One reachable page in [CurrentUser.page_access]. `fleet_wide` true means
